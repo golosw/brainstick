@@ -19,5 +19,7 @@
   "puerto_inicial": 8080,
   "espera_servidor_s": 180,
   "idioma": "auto",
-  "recordar_colaboracion": true
+  "recordar_colaboracion": true,
+  "auto_update": "preguntar",
+  "update_api": "https://api.github.com/repos/golosw/brainstick/releases/latest"
 }

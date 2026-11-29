@@ -59,9 +59,15 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 | `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
 | `idioma` | `auto` | Console language: `auto` (Windows UI language), `es` or `en`; anything else falls back to Spanish |
+| `auto_update` | `preguntar` | At startup, check the latest BrainStick release: `preguntar` (ask), `auto` (update without asking) or `off` |
+| `update_api` | GitHub `releases/latest` of this repo | Where to look for new versions |
 | `recordar_colaboracion` | `true` | Offer the anonymous hardware report at exit (answering `x` sets it to `false`) |
 
 Environment variables: `BRAINSTICK_BASE` (data folder), `BRAINSTICK_NO_PAUSE`, `BRAINSTICK_ERROR_LOG`, `BRAINSTICK_DOWNLOADS`, `BRAINSTICK_LANG` (`es`/`en`, overrides `idioma`). `diag` and `selftest` output stays in Spanish.
+
+### Updates
+
+At startup BrainStick asks GitHub for its latest release (10 s timeout). If it is newer, it asks before updating (`auto_update`), downloads `BrainStick.exe`, checks it against the release's `SHA256SUMS.txt` (a mismatch discards it), keeps the current exe as `BrainStick.old.exe` and restarts itself. The old exe is deleted the next time the new version starts the server normally; until then you can roll back by renaming `BrainStick.old.exe` to `BrainStick.exe`. With no internet or on any error it warns and carries on with the current version.
 
 ### Performance log
 
@@ -75,7 +81,7 @@ BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset ch
 BrainStick.exe validar-informes docs/equipos   # check hardware reports (used by CI)
 ```
 
-Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=28/28 exit=0`.
+Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=32/32 exit=0`.
 The last failure is also written to `brainstick-error.log` in your Downloads folder.
 
 ## Build from source

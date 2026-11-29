@@ -56,6 +56,9 @@ type Config struct {
 	Idioma          string   `json:"idioma"`
 	// RecordarColaboracion: ofrecer el informe de equipo al cerrar (mejora 8).
 	RecordarColaboracion bool `json:"recordar_colaboracion"`
+	// AutoUpdate: preguntar (por defecto) / auto / off (mejora 6).
+	AutoUpdate string `json:"auto_update"`
+	UpdateAPI  string `json:"update_api"`
 }
 
 type State struct {
@@ -116,6 +119,8 @@ func configPorDefecto() Config {
 		EsperaServidorS:      180,
 		Idioma:               "auto",
 		RecordarColaboracion: true,
+		AutoUpdate:           "preguntar",
+		UpdateAPI:            "https://api.github.com/repos/golosw/brainstick/releases/latest",
 	}
 }
 
@@ -1289,6 +1294,17 @@ func selftest() int {
 	_, errLect := lector.ReadString('\n')
 	marcar("no pregunta en el primer arranque", errLect == nil && cfgCol.RecordarColaboracion)
 
+	// Autoactualización (mejora 6).
+	marcar("versiones: comparación semver", esMasNueva("v0.2.0", "v0.1.9") && esMasNueva("v1.0.0", "v0.9.9") && esMasNueva("v0.10.0", "v0.9.0") && !esMasNueva("v0.1.0", "v0.1.0") && !esMasNueva("v0.1.0", "v0.2.0") && !esMasNueva("v0.2.0", "dev") && !esMasNueva("basura", "v0.1.0"))
+	hSum, okSum := hashDeSumas("aaa  otro.txt\n"+hashModeloConfirmado+"  BrainStick.exe\n", assetExe)
+	_, okFalta := hashDeSumas("abc  BrainStick.exe\n", assetExe)
+	marcar("SHA256SUMS: hash del exe", okSum && hSum == hashModeloConfirmado && !okFalta)
+	marcar("ruta .old", rutaOld(`C:\USB\BrainStick.exe`) == `C:\USB\BrainStick.old.exe` && rutaOld("/x/brainstick") == "/x/brainstick.old")
+	cfgUp := configPorDefecto()
+	cfgUp.AutoUpdate = "off"
+	relOff, _ := comprobarActualizacion(cfgUp, bufio.NewReader(strings.NewReader("")))
+	marcar("auto_update=off no consulta", !relOff && configPorDefecto().AutoUpdate == "preguntar")
+
 	correctos := 0
 	for _, ok := range tipos {
 		if ok {
@@ -1311,6 +1327,9 @@ func ejecutar() int {
 		fallo(err.Error())
 	}
 	idiomaActual = resolverIdioma(os.Getenv("BRAINSTICK_LANG"), cfg.Idioma, idiomaSistema())
+	if relanzado, codigoNuevo := comprobarActualizacion(cfg, entrada); relanzado {
+		return codigoNuevo
+	}
 	st := &State{}
 	if err := leerJSON(statePath, st); err != nil {
 		fallo(err.Error())
@@ -1381,6 +1400,7 @@ func ejecutar() int {
 		analizador.mu.Unlock()
 		url := fmt.Sprintf("http://127.0.0.1:%d", puerto)
 		logLinea("INFO", tr("Listo. Abriendo ", "Ready. Opening ")+url)
+		limpiarOld()
 		abrirNavegador(url)
 		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
 		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))

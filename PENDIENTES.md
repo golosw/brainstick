@@ -33,11 +33,12 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 
 ## Añadidas por el autor (2026-11-29)
 
-### 6. [ ] Autoactualización al arrancar
+### 6. [~] Autoactualización al arrancar
 - **Qué:** al iniciar, consultar la última release de `golosw/brainstick` (API de GitHub, `releases/latest`). Si hay versión nueva: descargar `BrainStick.exe`, verificarlo contra su `SHA256SUMS.txt`, sustituir el exe y relanzarse.
 - **Cómo:** el exe necesita saber su propia versión (`-ldflags "-X main.version=vX.Y.Z"` en la compilación). Windows no deja sobrescribir un exe en marcha: renombrar el actual a `BrainStick.old.exe`, colocar el nuevo, relanzar y borrar el `.old` en el siguiente arranque. Sin internet o si falla, avisa y sigue con la versión actual, sin bloquear el chat.
 - **Opciones:** `auto_update` en `config.json` (`preguntar` por defecto / `auto` / `off`).
 - **Depende de:** la mejora 2 (release automática con `SHA256SUMS.txt`). Riesgo: una release mala llega a todas las USB, por eso la verificación del hash es obligatoria y conviene poder volver al `.old`.
+- **Estado (2026-11-29):** hecho en local (`actualizar.go`). Probado en Linux con release falsa local y llama-server real: actualiza v0.1.0→v0.2.0 y se relanza; el `.old` se borra en el siguiente arranque normal; hash malo, sin red y "n" siguen con la versión actual. La API real de GitHub detecta v0.1.0. Falta: en Windows real (renombrar el exe en marcha, también en exFAT/FAT32) y la primera actualización real desde una release publicada.
 
 ### 7. [~] Log ampliado: límite de contexto y rendimiento (tk/s)
 - **Qué:** analizar la salida de `llama-server`, que ya se guarda en `data\logs\server.log` (`main.go:1250`), y resumirla en `lanzador.log` y en la consola:

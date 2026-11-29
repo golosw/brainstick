@@ -33,6 +33,8 @@ BrainStick.exe selftest
 
 Mientras funciona, la consola muestra una línea por respuesta (tokens, tk/s, contexto usado), avisa si el contexto se queda corto y al cerrar resume la sesión. Los mensajes salen en el idioma de Windows (español o inglés); se fuerza con `"idioma": "es"|"en"` en `data\config.json` o con `BRAINSTICK_LANG`.
 
+Al arrancar comprueba si hay versión nueva de BrainStick y pregunta antes de actualizar; el exe descargado se verifica con el `SHA256SUMS.txt` de la release y el anterior queda como `BrainStick.old.exe` hasta que la versión nueva arranca bien (para volver atrás, renómbralo). Se cambia con `"auto_update": "preguntar"|"auto"|"off"`. Sin internet sigue con la versión actual.
+
 A partir del segundo arranque, al cerrar, BrainStick ofrece generar un informe anónimo de tu equipo y su velocidad (`data\informe-<fecha>.md`, sin nombre del equipo, usuario, rutas ni IP) para aportarlo a [`docs/equipos/`](docs/equipos/) por pull request o issue; no se envía nada solo. Responder `x` lo desactiva (`"recordar_colaboracion": false`).
 
 Configuración, compilación y límites: ver el [README en inglés](README.md). Diseño original: [`docs/ESPECIFICACION.md`](docs/ESPECIFICACION.md).
