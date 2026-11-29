@@ -54,6 +54,8 @@ type Config struct {
 	PuertoInicial   int      `json:"puerto_inicial"`
 	EsperaServidorS int      `json:"espera_servidor_s"`
 	Idioma          string   `json:"idioma"`
+	// RecordarColaboracion: ofrecer el informe de equipo al cerrar (mejora 8).
+	RecordarColaboracion bool `json:"recordar_colaboracion"`
 }
 
 type State struct {
@@ -64,6 +66,7 @@ type State struct {
 	CUDAEngineOK  bool   `json:"cuda_engine_ok"`
 	ModelOK       bool   `json:"model_ok"`
 	ModelSHA256   string `json:"model_sha256"`
+	Arranques     int    `json:"arranques"`
 }
 
 type Asset struct {
@@ -96,22 +99,23 @@ var (
 
 func configPorDefecto() Config {
 	return Config{
-		Notas:           "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551, si no CPU).",
-		Schema:          3,
-		ModelURL:        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
-		ModelFile:       "modelo.gguf",
-		ModelSHA256:     "",
-		ModelMinGB:      7.0,
-		LlamaAPI:        "https://api.github.com/repos/ggml-org/llama.cpp/releases",
-		LlamaTag:        "b12843",
-		AssetKeywords:   []string{"win", "x64", "cpu"},
-		ModoGPU:         "auto",
-		CUDAMinDriver:   551,
-		ContextoAuto:    true,
-		Contexto:        8192,
-		PuertoInicial:   8080,
-		EsperaServidorS: 180,
-		Idioma:          "auto",
+		Notas:                "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551, si no CPU).",
+		Schema:               3,
+		ModelURL:             "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+		ModelFile:            "modelo.gguf",
+		ModelSHA256:          "",
+		ModelMinGB:           7.0,
+		LlamaAPI:             "https://api.github.com/repos/ggml-org/llama.cpp/releases",
+		LlamaTag:             "b12843",
+		AssetKeywords:        []string{"win", "x64", "cpu"},
+		ModoGPU:              "auto",
+		CUDAMinDriver:        551,
+		ContextoAuto:         true,
+		Contexto:             8192,
+		PuertoInicial:        8080,
+		EsperaServidorS:      180,
+		Idioma:               "auto",
+		RecordarColaboracion: true,
 	}
 }
 
@@ -154,6 +158,9 @@ func asegurarDirs() error {
 }
 
 var logMu sync.Mutex
+
+// entrada: un solo lector de la consola para no perder lo ya leído en búfer.
+var entrada = bufio.NewReader(os.Stdin)
 
 func logLinea(nivel, msg string) {
 	logMu.Lock()
@@ -208,7 +215,7 @@ func fallo(msg string) {
 	registrarFallo(msg)
 	if runtime.GOOS == "windows" && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
 		fmt.Print(tr("\nPulsa Enter para salir...", "\nPress Enter to exit..."))
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		entrada.ReadString('\n')
 	}
 	os.Exit(1)
 }
@@ -1255,6 +1262,33 @@ func selftest() int {
 	marcar("tr() según idioma", ingles == "hello" && tr("hola", "hello") == "hola")
 	idiomaActual = idiomaAnt
 
+	// Informe de colaboración (mejora 8).
+	dInf := datosInforme{
+		Fecha: time.Date(2026, 11, 29, 10, 30, 0, 0, time.UTC), Sistema: "Windows 11 Pro 24H2 (26100)",
+		CPU: "Intel(R) Core(TM) i5-4200U CPU @ 1.60GHz", Hilos: 4, RAMGB: 8.2, SistemaFich: "exFAT",
+		Version: "0.2.0", LlamaTag: "b12843", Motor: "cpu", Contexto: 4096, RazonContexto: "prueba",
+		Modelo: "modelo.gguf", ModeloSHA: hashModeloConfirmado,
+		Stats: Estadisticas{Peticiones: 2, TokensGenerados: 100, MsGeneracion: 10000, TokensPrompt: 50, MsPrompt: 1000, SegundosArranque: 3.5},
+	}
+	infOK := textoInforme(dInf)
+	marcar("informe generado pasa la validación", len(validarInforme(infOK)) == 0)
+	saneado := sanearInforme("equipo PC-GONZALO usuario gonzalo en C:\\Users\\gonzalo\\x e 192.168.1.55", []string{"PC-GONZALO", "gonzalo"})
+	marcar("saneado quita equipo, usuario, ruta e IP", !strings.Contains(strings.ToLower(saneado), "gonzalo") && !strings.Contains(saneado, "192.168") && !strings.Contains(saneado, "C:\\"))
+	conRuta := strings.Replace(infOK, "exFAT", "C:\\Users\\pepe\\usb", 1)
+	sinCampo := strings.Replace(infOK, "| Replies |", "| Respuestas |", 1)
+	marcar("validación rechaza ruta privada y campo ausente", len(validarInforme(conRuta)) > 0 && len(validarInforme(sinCampo)) > 0 && len(validarInforme("hola")) > 0)
+	nomInf := nombreArchivoInforme(dInf)
+	marcar("nombre de informe", nomInf == "intel-r-core-tm-i5-4200u-cpu-1-60ghz-cpu-only-20261129-1030.md")
+	prCorta, _ := urlsInforme(nomInf, "breve")
+	prLarga, issueInf := urlsInforme(nomInf, strings.Repeat("x", maxURLInforme))
+	marcar("URLs de colaboración (con y sin contenido)", strings.Contains(prCorta, "&value=breve") && !strings.Contains(prLarga, "&value=") && strings.Contains(issueInf, "template="+plantillaIssue))
+	cfgCol := configPorDefecto()
+	stCol := &State{Arranques: 1}
+	lector := bufio.NewReader(strings.NewReader("x\n"))
+	ofrecerColaboracion(lector, &cfgCol, stCol, dInf)
+	_, errLect := lector.ReadString('\n')
+	marcar("no pregunta en el primer arranque", errLect == nil && cfgCol.RecordarColaboracion)
+
 	correctos := 0
 	for _, ok := range tipos {
 		if ok {
@@ -1279,6 +1313,10 @@ func ejecutar() int {
 	idiomaActual = resolverIdioma(os.Getenv("BRAINSTICK_LANG"), cfg.Idioma, idiomaSistema())
 	st := &State{}
 	if err := leerJSON(statePath, st); err != nil {
+		fallo(err.Error())
+	}
+	st.Arranques++
+	if err := guardarEstado(st); err != nil {
 		fallo(err.Error())
 	}
 	modelo := filepath.Join(modelsDir, cfg.ModelFile)
@@ -1347,7 +1385,7 @@ func ejecutar() int {
 		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
 		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))
 		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
-			bufio.NewReader(os.Stdin).ReadString('\n')
+			entrada.ReadString('\n')
 		} else {
 			cmd.Wait()
 		}
@@ -1360,6 +1398,19 @@ func ejecutar() int {
 	for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {
 		logLinea("INFO", l)
 	}
+	if codigo == 0 && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
+		sha := st.ModelSHA256
+		if sha == "" {
+			sha = hashModeloConfirmado
+		}
+		est := analizador.Estadisticas()
+		ofrecerColaboracion(entrada, &cfg, st, datosInforme{
+			Fecha: time.Now(), Sistema: versionSistema(), CPU: nombreCPU(), Hilos: runtime.NumCPU(),
+			RAMGB: memoriaTotalGB(), GPU: gpuContexto, SistemaFich: sistemaArchivos(baseDir),
+			Version: version, LlamaTag: cfg.LlamaTag, Motor: variant, Contexto: est.ContextoReal,
+			RazonContexto: razonContexto, Modelo: cfg.ModelFile, ModeloSHA: sha, Stats: est,
+		})
+	}
 	logLinea("INFO", tr("Servidor detenido. Ya puedes quitar la USB.", "Server stopped. You can now remove the USB drive."))
 	return codigo
 }
@@ -1368,6 +1419,9 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
 		fmt.Println(version)
 		return
+	}
+	if len(os.Args) > 2 && os.Args[1] == "validar-informes" {
+		os.Exit(validarInformes(os.Args[2]))
 	}
 	if err := inicializar(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -1379,7 +1433,7 @@ func main() {
 	}
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Println("Uso: BrainStick.exe [diag|selftest|version]")
+		fmt.Println(tr("Uso: BrainStick.exe [diag|selftest|version|validar-informes <carpeta>]", "Usage: BrainStick.exe [diag|selftest|version|validar-informes <folder>]"))
 		return
 	}
 	if len(args) > 0 && args[0] == "diag" {
@@ -1397,7 +1451,7 @@ func main() {
 		os.Exit(selftest())
 	}
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "Argumento no reconocido: "+args[0]+". Usa --help.")
+		fmt.Fprintln(os.Stderr, tr("Argumento no reconocido: ", "Unknown argument: ")+args[0]+tr(". Usa --help.", ". Use --help."))
 		os.Exit(2)
 	}
 	os.Exit(ejecutar())

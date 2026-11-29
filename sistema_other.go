@@ -5,6 +5,8 @@ package main
 import (
 	"bufio"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -52,4 +54,45 @@ func idiomaSistema() string {
 		}
 	}
 	return ""
+}
+
+func versionSistema() string {
+	f, err := os.Open("/etc/os-release")
+	if err != nil {
+		return runtime.GOOS
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		if v, ok := strings.CutPrefix(s.Text(), "PRETTY_NAME="); ok {
+			return strings.Trim(v, `"`)
+		}
+	}
+	return runtime.GOOS
+}
+
+// sistemaArchivos: tipo del punto de montaje más largo que contiene ruta.
+func sistemaArchivos(ruta string) string {
+	abs, err := filepath.Abs(ruta)
+	if err != nil {
+		return "desconocido"
+	}
+	f, err := os.Open("/proc/self/mounts")
+	if err != nil {
+		return "desconocido"
+	}
+	defer f.Close()
+	mejor, tipo := "", "desconocido"
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		c := strings.Fields(s.Text())
+		if len(c) < 3 {
+			continue
+		}
+		punto := strings.ReplaceAll(c[1], `\040`, " ")
+		if (abs == punto || strings.HasPrefix(abs, strings.TrimSuffix(punto, "/")+"/")) && len(punto) > len(mejor) {
+			mejor, tipo = punto, c[2]
+		}
+	}
+	return tipo
 }

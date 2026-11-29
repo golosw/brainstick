@@ -47,7 +47,7 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Cómo:** leer las líneas de tiempos de `llama-server` (o consultar su endpoint `/metrics` con `--metrics`), probado contra una salida real; rotar `server.log` para que no crezca sin límite en la USB.
 - **Estado (2026-11-29):** hecho en local (`rendimiento.go`): análisis en vivo de stdout/stderr, avisos, resumen al cerrar, `server.log` con tope de 20 MiB y `server.prev.log`. Probado contra llama-server b12843 real en Linux. Falta verlo en Windows con CUDA y el modelo grande. `Estadisticas` queda lista para el informe de la mejora 8.
 
-### 8. [ ] Recordatorio de colaboración: informe de equipo + ayuda para el PR
+### 8. [~] Recordatorio de colaboración: informe de equipo + ayuda para el PR
 - **Qué:** a partir del **segundo arranque** (contador en `state.json`), al cerrar la sesión la consola ofrece: *"¿Quieres ayudar a mejorar BrainStick compartiendo el rendimiento de tu equipo? [S/n/no volver a preguntar]"*.
 - **Si acepta:** genera `data\informe-<fecha>.md` con:
   - **Equipo:** Windows (versión), CPU (modelo y núcleos), RAM, GPU, VRAM y driver, sistema de archivos de la USB.
@@ -58,6 +58,7 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Privacidad (obligatorio, en código, no por confianza):** sin nombre de equipo, usuario, rutas, IP ni números de serie; el md se muestra antes de compartirlo y no se envía nada automáticamente.
 - **En el repo:** carpeta `docs/equipos/` + tabla resumen en el README ("Rendimiento en equipos reales"), plantilla de issue y una comprobación en la CI que valide el formato de los informes recibidos.
 - **Depende de:** la mejora 7 (estadísticas de tk/s). "No volver a preguntar" se guarda en `config.json` (`recordar_colaboracion: false`).
+- **Estado (2026-11-29):** hecho en local (`informe.go`, subcomando `validar-informes`, `docs/equipos/`, plantilla de issue, paso de CI). Probado en Linux con llama-server real (arranque 1 no pregunta; arranque 2 genera y valida el informe; `x` guarda `false`). Falta: probar en Windows (versión, sistema de archivos, apertura de carpeta/enlace) y comprobar en GitHub si el enlace `/new/` con `value=` rellena el contenido.
 
 ## Otras ideas sueltas
 - Probar en un PC sin NVIDIA el exe v0.1.0 (pendiente de verificación, no mejora).

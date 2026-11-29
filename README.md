@@ -45,6 +45,8 @@ Measured on real Windows PCs:
 | Intel Core i3 · 32 GB RAM · RTX 3060 12 GB | CUDA 12.4 | **~99 tokens/s** |
 | CPU only, 4 threads | CPU | ~10.5 tokens/s |
 
+More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainStick offers, at exit, to write an anonymous report of your machine and session speed (`data\informe-<date>.md`, no computer name, user, paths or IP) that you can contribute by pull request or issue; nothing is sent automatically.
+
 ## Configuration
 
 `data\config.json` is created on first run (see [`config.example.json`](config.example.json)). Useful keys:
@@ -57,6 +59,7 @@ Measured on real Windows PCs:
 | `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
 | `idioma` | `auto` | Console language: `auto` (Windows UI language), `es` or `en`; anything else falls back to Spanish |
+| `recordar_colaboracion` | `true` | Offer the anonymous hardware report at exit (answering `x` sets it to `false`) |
 
 Environment variables: `BRAINSTICK_BASE` (data folder), `BRAINSTICK_NO_PAUSE`, `BRAINSTICK_ERROR_LOG`, `BRAINSTICK_DOWNLOADS`, `BRAINSTICK_LANG` (`es`/`en`, overrides `idioma`). `diag` and `selftest` output stays in Spanish.
 
@@ -69,9 +72,10 @@ While the server runs, the console shows one line per reply (tokens, tk/s, promp
 ```
 BrainStick.exe diag       # environment, GPU, engines, model, release check (no model download)
 BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset choice, local download
+BrainStick.exe validar-informes docs/equipos   # check hardware reports (used by CI)
 ```
 
-Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=22/22 exit=0`.
+Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=28/28 exit=0`.
 The last failure is also written to `brainstick-error.log` in your Downloads folder.
 
 ## Build from source
