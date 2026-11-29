@@ -62,14 +62,15 @@ type Config struct {
 }
 
 type State struct {
-	EngineOK      bool   `json:"engine_ok"`
-	EngineVersion string `json:"engine_version"`
-	EnginePath    string `json:"engine_path"`
-	CPUEngineOK   bool   `json:"cpu_engine_ok"`
-	CUDAEngineOK  bool   `json:"cuda_engine_ok"`
-	ModelOK       bool   `json:"model_ok"`
-	ModelSHA256   string `json:"model_sha256"`
-	Arranques     int    `json:"arranques"`
+	EngineOK       bool   `json:"engine_ok"`
+	EngineVersion  string `json:"engine_version"`
+	EnginePath     string `json:"engine_path"`
+	CPUEngineOK    bool   `json:"cpu_engine_ok"`
+	CUDAEngineOK   bool   `json:"cuda_engine_ok"`
+	VulkanEngineOK bool   `json:"vulkan_engine_ok"`
+	ModelOK        bool   `json:"model_ok"`
+	ModelSHA256    string `json:"model_sha256"`
+	Arranques      int    `json:"arranques"`
 }
 
 type Asset struct {
@@ -102,7 +103,7 @@ var (
 
 func configPorDefecto() Config {
 	return Config{
-		Notas:                "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551, si no CPU).",
+		Notas:                "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan.",
 		Schema:               3,
 		ModelURL:             "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
 		ModelFile:            "modelo.gguf",
@@ -273,7 +274,7 @@ func cargarConfig() (Config, error) {
 		migrada = true
 	}
 	if migrada {
-		cfg.Notas = "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551, si no CPU)."
+		cfg.Notas = "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan."
 		if err := escribirJSON(configPath, cfg); err != nil {
 			return cfg, err
 		}
@@ -386,7 +387,13 @@ func elegirAssets(rel Release, cfg Config, variant string) []Asset {
 		}
 		return resultado
 	}
-	cpu, ok := elegirPorClaves(rel, cfg.AssetKeywords, []string{"cuda"})
+	if variant == "vulkan" {
+		if a, ok := elegirPorClaves(rel, []string{"vulkan", "win", "x64"}, []string{"arm64"}); ok {
+			return []Asset{a}
+		}
+		return nil
+	}
+	cpu, ok := elegirPorClaves(rel, cfg.AssetKeywords, []string{"cuda", "vulkan"})
 	if ok {
 		return []Asset{cpu}
 	}
@@ -559,20 +566,10 @@ func extraerZip(zipPath, destino string) error {
 	return nil
 }
 
-func instalarEngine(cfg Config, st *State) (string, string, error) {
-	variant, gpu := variantDeseada(cfg)
-	if gpu.Disponible {
-		logLinea("INFO", fmt.Sprintf(tr("GPU detectada: %s driver %s -> motor %s", "GPU detected: %s driver %s -> engine %s"), gpu.Nombre, gpu.Driver, variant))
-	} else {
-		logLinea("INFO", "GPU: "+gpu.Razon+tr(" -> motor ", " -> engine ")+variant)
-	}
+func instalarEngine(cfg Config, st *State, variant string) (string, string, error) {
 	dir := motorDir(variant)
 	exe := encontrarServer(dir)
-	yaInstalado := st.CPUEngineOK
-	if variant == "cuda12" {
-		yaInstalado = st.CUDAEngineOK
-	}
-	if exe != "" && yaInstalado {
+	if exe != "" && motorInstaladoOK(st, variant) {
 		return exe, variant, nil
 	}
 
@@ -761,12 +758,18 @@ func colaLog(path string, n int) string {
 	return strings.Join(lineas, "\n")
 }
 
-func esperarServidor(puerto int, cmd *exec.Cmd, timeout time.Duration, archivoLog string) error {
+// errServidorCerrado: el proceso terminó antes de responder (no es un arranque lento).
+var errServidorCerrado = errors.New("el servidor se cerró al arrancar")
+
+func esperarServidor(puerto int, terminado <-chan struct{}, timeout time.Duration, archivoLog string) error {
 	cli := &http.Client{Timeout: 2 * time.Second}
 	t0 := time.Now()
 	for time.Since(t0) < timeout {
-		if cmd.ProcessState != nil {
-			return errors.New("el servidor se cerró al arrancar. Cola del log:\n" + colaLog(archivoLog, 15))
+		select {
+		case <-terminado:
+			fmt.Println()
+			return fmt.Errorf("%w. Cola del log:\n%s", errServidorCerrado, colaLog(archivoLog, 15))
+		default:
 		}
 		resp, err := cli.Get(fmt.Sprintf("http://127.0.0.1:%d/health", puerto))
 		if err == nil {
@@ -845,9 +848,12 @@ func registrarMotor(st *State, variant, version, relativo string) {
 	st.EngineOK = true
 	st.EngineVersion = version
 	st.EnginePath = relativo
-	if variant == "cpu" {
+	switch variant {
+	case "cpu":
 		st.CPUEngineOK = true
-	} else {
+	case "vulkan":
+		st.VulkanEngineOK = true
+	default:
 		st.CUDAEngineOK = true
 	}
 }
@@ -957,26 +963,6 @@ func primerNumero(texto string) float64 {
 	return n
 }
 
-func variantDeseada(cfg Config) (string, gpuInfo) {
-	gpu := detectarNVIDIA()
-	modo := strings.ToLower(strings.TrimSpace(cfg.ModoGPU))
-	if modo == "cpu" {
-		return "cpu", gpu
-	}
-	if modo != "" && modo != "auto" {
-		gpu.Razon = tr("modo_gpu desconocido; se usa CPU", "unknown modo_gpu; using CPU")
-		return "cpu", gpu
-	}
-	if !gpu.Disponible {
-		return "cpu", gpu
-	}
-	if gpu.DriverMayor < cfg.CUDAMinDriver {
-		gpu.Razon = fmt.Sprintf(tr("driver %s < %d; se usa CPU", "driver %s < %d; using CPU"), gpu.Driver, cfg.CUDAMinDriver)
-		return "cpu", gpu
-	}
-	return "cuda12", gpu
-}
-
 func hayAssetCUDA(releases []Release) bool {
 	for _, rel := range releases {
 		for _, a := range rel.Assets {
@@ -1026,6 +1012,12 @@ func diag(cfg Config, st *State) int {
 	logLinea("INFO", fmt.Sprintf("diag modelo=%s existe=%t tamano=%d", modelo, existe(modelo), tamano))
 	logLinea("INFO", fmt.Sprintf("diag motor_cpu=%s ok=%t", encontrarServer(motorDir("cpu")), st.CPUEngineOK))
 	logLinea("INFO", fmt.Sprintf("diag motor_cuda=%s ok=%t", encontrarServer(motorDir("cuda12")), st.CUDAEngineOK))
+	if exeVk := encontrarServer(motorDir("vulkan")); exeVk != "" {
+		ds, errVk := dispositivosVulkan(exeVk)
+		logLinea("INFO", fmt.Sprintf("diag motor_vulkan=%s ok=%t dispositivos=%+v err=%v", exeVk, st.VulkanEngineOK, ds, errVk))
+	} else {
+		logLinea("INFO", fmt.Sprintf("diag motor_vulkan=(no instalado) ok=%t", st.VulkanEngineOK))
+	}
 	logLinea("INFO", fmt.Sprintf("diag motor_legacy=%s engine_ok=%t version=%s", encontrarServer(engineDir), st.EngineOK, st.EngineVersion))
 	logLinea("INFO", fmt.Sprintf("diag stage_cpu=%s stage_cuda=%s", encontrarServer(stageDir("cpu")), encontrarServer(stageDir("cuda12"))))
 	logLinea("INFO", fmt.Sprintf("diag model_ok=%t hash_estado=%s hash_integrado=%s", st.ModelOK, cortar(st.ModelSHA256, 12), cortar(hashModeloConfirmado, 12)))
@@ -1141,6 +1133,24 @@ func selftest() int {
 	}}
 	a, ok := elegirAsset(falso, cfg, "cpu")
 	marcar("selección de asset CPU", ok && strings.HasSuffix(a.Name, "cpu-x64.zip"))
+	conVulkan := Release{Assets: append([]Asset{
+		{Name: "llama-b1-bin-win-vulkan-arm64.zip"},
+		{Name: "llama-b1-bin-win-vulkan-x64.zip"},
+	}, falso.Assets...)}
+	aVk := elegirAssets(conVulkan, cfg, "vulkan")
+	aCPU, _ := elegirAsset(conVulkan, cfg, "cpu")
+	marcar("selección de asset Vulkan (x64, no arm64; CPU no coge Vulkan)", len(aVk) == 1 && aVk[0].Name == "llama-b1-bin-win-vulkan-x64.zip" && aCPU.Name == "llama-b1-bin-win-cpu-x64.zip")
+	ds := analizarDispositivos("MESA-INTEL: warning: Haswell Vulkan support is incomplete\r\nAvailable devices:\r\n  Vulkan0: Intel(R) HD Graphics 4400 (HSW GT2) (1536 MiB, 1200 MiB free)\r\n  Vulkan1: AMD Radeon RX 6600 (8176 MiB, 8000 MiB free)\r\n")
+	marcar("lectura de --list-devices", len(ds) == 2 && ds[0].Nombre == "Intel(R) HD Graphics 4400 (HSW GT2)" && ds[0].LibreMiB == 1200 && ds[1].TotalMiB == 8176 && len(analizarDispositivos("Available devices:\n")) == 0)
+	stVk := &State{VulkanEngineOK: true}
+	marcar("estado por motor", motorInstaladoOK(stVk, "vulkan") && !motorInstaladoOK(stVk, "cpu") && !motorInstaladoOK(stVk, "cuda12"))
+	cfgCPU := cfg
+	cfgCPU.ModoGPU = "cpu"
+	cCPU, _ := candidatosMotor(cfgCPU, stVk)
+	cfgVk := cfg
+	cfgVk.ModoGPU = "vulkan"
+	cVk, _ := candidatosMotor(cfgVk, stVk)
+	marcar("candidatos según modo_gpu", strings.Join(cCPU, ",") == "cpu" && strings.Join(cVk, ",") == "vulkan,cpu")
 	cudaAssets := elegirAssets(falso, cfg, "cuda12")
 	tieneBin := false
 	tieneCudart := false
@@ -1190,7 +1200,7 @@ func selftest() int {
 	cfgMotor.LlamaTag = "b1"
 	cfgMotor.AssetKeywords = []string{"cpu"}
 	stMotor := &State{}
-	rutaMotor, varianteMotor, errMotor := instalarEngine(cfgMotor, stMotor)
+	rutaMotor, varianteMotor, errMotor := instalarEngine(cfgMotor, stMotor, "cpu")
 	leidoMotor, errLecturaMotor := os.ReadFile(rutaMotor)
 	marcar("instalación de motor en directorio final", errMotor == nil && varianteMotor == "cpu" && errLecturaMotor == nil && string(leidoMotor) == "servidor-falso" && stMotor.CPUEngineOK)
 
@@ -1199,7 +1209,7 @@ func selftest() int {
 	srvMotor.Close()
 	cfgMotor.LlamaAPI = "http://127.0.0.1:1"
 	stRecuperado := &State{}
-	rutaRec, varianteRec, errRec := instalarEngine(cfgMotor, stRecuperado)
+	rutaRec, varianteRec, errRec := instalarEngine(cfgMotor, stRecuperado, "cpu")
 	leidoRec, errLecturaRec := os.ReadFile(rutaRec)
 	baseDir, dataDir = baseAnt, dataAnt
 	engineDir = engineAnt
@@ -1342,57 +1352,95 @@ func ejecutar() int {
 	if err := comprobarEntorno(cfg, modelo); err != nil {
 		fallo(err.Error())
 	}
-	engine, variant, err := instalarEngine(cfg, st)
-	if err != nil {
-		fallo(err.Error())
+	candidatos, nv := candidatosMotor(cfg, st)
+	if nv.Disponible {
+		logLinea("INFO", fmt.Sprintf(tr("GPU NVIDIA detectada: %s driver %s", "NVIDIA GPU detected: %s driver %s"), nv.Nombre, nv.Driver))
 	}
-	logLinea("INFO", tr("Motor en uso: ", "Engine in use: ")+variant)
-	modelo, err = instalarModelo(cfg, st)
-	if err != nil {
-		fallo(err.Error())
+	if nv.Razon != "" {
+		logLinea("INFO", "GPU NVIDIA: "+nv.Razon)
 	}
-	puerto, err := puertoLibre(cfg.PuertoInicial)
-	if err != nil {
-		fallo(err.Error())
-	}
-	if _, err := os.Stat(engine); err != nil {
-		logLinea("AVISO", tr("El motor desapareció del disco; reinstalándolo antes de arrancar: ", "The engine is missing from disk; reinstalling it before starting: ")+err.Error())
-		engine, variant, err = instalarEngine(cfg, st)
+	logLinea("INFO", tr("Motores a probar: ", "Engines to try: ")+strings.Join(candidatos, " -> "))
+	var (
+		cmd            *exec.Cmd
+		terminado      chan struct{}
+		analizador     *analizadorServidor
+		logf           *os.File
+		variant        string
+		gpuContexto    gpuInfo
+		tokensContexto int
+		razonContexto  string
+		puerto         int
+		inicioArranque time.Time
+		errArranque    error
+	)
+	modeloListo := false
+	archivoLog := filepath.Join(logsDir, "server.log")
+	for i, v := range candidatos {
+		ultimo := i == len(candidatos)-1
+		engine, gpu, err := prepararMotor(cfg, st, v, nv)
 		if err != nil {
+			if ultimo {
+				fallo(err.Error())
+			}
+			logLinea("AVISO", fmt.Sprintf(tr("Motor %s descartado: %s. Pruebo %s.", "Engine %s skipped: %s. Trying %s."), v, err.Error(), candidatos[i+1]))
+			continue
+		}
+		variant, gpuContexto = v, gpu
+		logLinea("INFO", tr("Motor en uso: ", "Engine in use: ")+variant)
+		if !modeloListo {
+			if modelo, err = instalarModelo(cfg, st); err != nil {
+				fallo(err.Error())
+			}
+			modeloListo = true
+		}
+		if puerto, err = puertoLibre(cfg.PuertoInicial); err != nil {
 			fallo(err.Error())
 		}
-		logLinea("INFO", tr("Motor reinstalado: ", "Engine reinstalled: ")+variant)
-	}
-	gpuContexto := detectarNVIDIA()
-	tokensContexto, razonContexto := contextoEfectivo(cfg, gpuContexto)
-	logLinea("INFO", fmt.Sprintf(tr("Contexto: auto=%t tokens=%d (%s); un solo slot", "Context: auto=%t tokens=%d (%s); single slot"), cfg.ContextoAuto, tokensContexto, razonContexto))
-	logLinea("INFO", fmt.Sprintf(tr("Arrancando servidor en 127.0.0.1:%d", "Starting server on 127.0.0.1:%d"), puerto))
-	archivoLog := filepath.Join(logsDir, "server.log")
-	logf, err := abrirServerLog(logsDir)
-	if err != nil {
-		fallo(err.Error())
-	}
-	analizador := nuevoAnalizador(logf, maxServerLogBytes, tokensContexto, razonContexto, variant, logLinea)
-	inicioArranque := time.Now()
-	cmd := exec.Command(engine,
-		"-m", modelo,
-		"--host", "127.0.0.1",
-		"--port", fmt.Sprint(puerto),
-		"-c", fmt.Sprint(tokensContexto),
-		"--parallel", "1",
-		"--cors-origins", "localhost",
-	)
-	cmd.Stdout = analizador
-	cmd.Stderr = analizador
-	ocultarVentana(cmd)
-	if err := cmd.Start(); err != nil {
+		if _, err := os.Stat(engine); err != nil {
+			logLinea("AVISO", tr("El motor desapareció del disco; reinstalándolo antes de arrancar: ", "The engine is missing from disk; reinstalling it before starting: ")+err.Error())
+			if engine, _, err = instalarEngine(cfg, st, variant); err != nil {
+				fallo(err.Error())
+			}
+			logLinea("INFO", tr("Motor reinstalado: ", "Engine reinstalled: ")+variant)
+		}
+		tokensContexto, razonContexto = contextoEfectivo(cfg, gpuContexto)
+		logLinea("INFO", fmt.Sprintf(tr("Contexto: auto=%t tokens=%d (%s); un solo slot", "Context: auto=%t tokens=%d (%s); single slot"), cfg.ContextoAuto, tokensContexto, razonContexto))
+		logLinea("INFO", fmt.Sprintf(tr("Arrancando servidor en 127.0.0.1:%d", "Starting server on 127.0.0.1:%d"), puerto))
+		if logf, err = abrirServerLog(logsDir); err != nil {
+			fallo(err.Error())
+		}
+		analizador = nuevoAnalizador(logf, maxServerLogBytes, tokensContexto, razonContexto, variant, logLinea)
+		inicioArranque = time.Now()
+		cmd = exec.Command(engine,
+			"-m", modelo,
+			"--host", "127.0.0.1",
+			"--port", fmt.Sprint(puerto),
+			"-c", fmt.Sprint(tokensContexto),
+			"--parallel", "1",
+			"--cors-origins", "localhost",
+		)
+		cmd.Stdout = analizador
+		cmd.Stderr = analizador
+		ocultarVentana(cmd)
+		if err := cmd.Start(); err != nil {
+			logf.Close()
+			fallo(err.Error())
+		}
+		terminado = make(chan struct{})
+		go func(c *exec.Cmd, hecho chan struct{}) { c.Wait(); close(hecho) }(cmd, terminado)
+		errArranque = esperarServidor(puerto, terminado, time.Duration(cfg.EsperaServidorS)*time.Second, archivoLog)
+		if errArranque == nil || ultimo || !errors.Is(errArranque, errServidorCerrado) {
+			break
+		}
+		// El motor GPU no llegó a arrancar (driver o GPU no soportados): siguiente candidato.
+		registrarFallo(errArranque.Error())
+		logLinea("AVISO", fmt.Sprintf(tr("El motor %s no arrancó en este equipo (detalle en %s); vuelvo a intentarlo con %s.", "Engine %s did not start on this machine (details in %s); retrying with %s."), variant, logFallosPath(), candidatos[i+1]))
 		logf.Close()
-		fallo(err.Error())
 	}
 	codigo := 0
-	if err := esperarServidor(puerto, cmd, time.Duration(cfg.EsperaServidorS)*time.Second, archivoLog); err != nil {
-		logLinea("ERROR", err.Error())
-		registrarFallo(err.Error())
+	if errArranque != nil {
+		logLinea("ERROR", errArranque.Error())
+		registrarFallo(errArranque.Error())
 		codigo = 1
 	} else {
 		analizador.mu.Lock()
@@ -1407,12 +1455,14 @@ func ejecutar() int {
 		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
 			entrada.ReadString('\n')
 		} else {
-			cmd.Wait()
+			<-terminado
 		}
 	}
-	if cmd.ProcessState == nil {
+	select {
+	case <-terminado:
+	default:
 		cmd.Process.Kill()
-		cmd.Wait()
+		<-terminado
 	}
 	logf.Close()
 	for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {

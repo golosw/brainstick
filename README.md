@@ -13,7 +13,7 @@
 
 - **Truly portable** — everything (engine, model, config, logs) lives next to the exe on the stick. Carry your AI from PC to PC.
 - **Zero install** — one 7 MB static binary (`CGO_ENABLED=0`). No runtimes, no DLL hunting, no administrator prompt.
-- **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). On any other PC it falls back to the CPU engine. Both engines are kept, so the same stick works everywhere without re-downloading.
+- **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). Without one, it tries the Vulkan engine (AMD, Intel and integrated GPUs, using the graphics driver already installed): `llama-server --list-devices` must see a GPU, and if the server still fails to start on it, BrainStick restarts on the CPU engine in the same session. Engines are kept, so the same stick works everywhere without re-downloading.
 - **Smart context size** — picks 4096 / 8192 / 16384 tokens from available VRAM/RAM at every start.
 - **Safe by default** — the server listens only on `127.0.0.1`, CORS restricted to `localhost`, every download is SHA-256 verified, zip extraction is path-traversal safe, engine installs are atomic.
 - **Resumable** — interrupted downloads continue where they stopped.
@@ -21,7 +21,7 @@
 ## Quick start
 
 1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (the model file is 6.18 GB — too big for FAT32).
-2. Double-click `BrainStick.exe`. The first run downloads the engine (24 MiB CPU, ~727 MiB with CUDA) and the model (6.18 GB) into `data\`.
+2. Double-click `BrainStick.exe`. The first run downloads the engine (24 MiB CPU, 37 MiB Vulkan, ~727 MiB with CUDA; a PC without NVIDIA downloads Vulkan and, only if it fails, CPU) and the model (6.18 GB) into `data\`.
 3. Your browser opens the chat at `http://127.0.0.1:<port>`.
 4. Press **Enter** in the console window to stop the server, then remove the stick.
 
@@ -36,7 +36,7 @@ Next runs skip the download and go straight to the chat.
 | OS | Windows 10/11 x64 |
 | Free space on the stick | 7 GB (exFAT) |
 | RAM | 8 GB (16 GB recommended) |
-| GPU (optional) | NVIDIA with driver ≥ 551.61 |
+| GPU (optional) | NVIDIA with driver ≥ 551.61, or any GPU with a Vulkan driver (AMD, Intel) |
 
 Measured on real Windows PCs:
 
@@ -53,7 +53,7 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 
 | Key | Default | Meaning |
 |---|---|---|
-| `modo_gpu` | `auto` | `auto` (CUDA if possible) or `cpu` |
+| `modo_gpu` | `auto` | `auto` (CUDA → Vulkan → CPU), `vulkan` (skip CUDA) or `cpu` |
 | `contexto_auto` | `true` | Size context from VRAM/RAM; set `false` and `contexto` to force a value |
 | `llama_tag` | `b12843` | Pinned llama.cpp release |
 | `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
@@ -81,7 +81,7 @@ BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset ch
 BrainStick.exe validar-informes docs/equipos   # check hardware reports (used by CI)
 ```
 
-Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=32/32 exit=0`.
+Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=36/36 exit=0`.
 The last failure is also written to `brainstick-error.log` in your Downloads folder.
 
 ## Build from source
@@ -106,7 +106,8 @@ git tag v0.2.0 && git push origin v0.2.0
 ## Limitations
 
 - Windows x64 only for the end-user flow (the code builds and self-tests on Linux).
-- No driver installation: CUDA needs an NVIDIA driver already present; otherwise CPU is used.
+- No driver installation: CUDA needs an NVIDIA driver already present, Vulkan a GPU driver with Vulkan support; otherwise CPU is used.
+- Vulkan has only been checked on Linux with an Intel HD 4400 (Haswell), where llama.cpp rejects the GPU (`Unsupported device`) and BrainStick falls back to CPU. A working AMD/Intel GPU on Windows is untested.
 - CUDA verified on an RTX 3060 12 GB; other NVIDIA GPUs are expected to work but are untested.
 - The exe is not code-signed.
 

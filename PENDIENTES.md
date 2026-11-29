@@ -5,10 +5,11 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 
 ## Propuestas (2026-11-29, para revisar)
 
-### 1. [ ] GPU AMD e Intel con Vulkan
+### 1. [~] GPU AMD e Intel con Vulkan
 - **Qué:** si no hay NVIDIA, probar Vulkan antes de caer a CPU. El release fijado `b12843` publica `llama-b12843-bin-win-vulkan-x64.zip` (comprobado con la API de GitHub).
 - **Por qué:** hoy cualquier PC sin NVIDIA va por CPU (~10,5 t/s). Con Vulkan, las gráficas AMD/Intel e integradas pueden multiplicar la velocidad sin drivers extra.
 - **Coste:** variante `vulkan` nueva en `data\engines\`, detección (probar `llama-server --list-devices`) y vuelta a CPU si falla. Prueba real en un PC con AMD/Intel.
+- **Estado (2026-11-29):** hecho en local (`vulkan.go`; `modo_gpu` auto|vulkan|cpu; vuelta a CPU si el servidor no arranca con la GPU). Probado en Linux con el build Vulkan real: Intel HD 4400 detectada pero rechazada por llama.cpp → CPU en ~1 s; sin GPU visible → CPU. Falta: Windows con AMD/Intel donde Vulkan funcione.
 
 ### 2. [~] Release automática al etiquetar
 - **Qué:** un workflow que, al hacer `git tag vX.Y.Z && git push --tags`, compile el exe, genere `SHA256SUMS.txt` y cree la release con los dos adjuntos.

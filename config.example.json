@@ -1,5 +1,5 @@
 {
-  "_notas": "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver\u003e=551, si no CPU).",
+  "_notas": "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver\u003e=551; si no, Vulkan; si no, CPU) | cpu | vulkan.",
   "schema": 3,
   "model_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
   "model_file": "modelo.gguf",

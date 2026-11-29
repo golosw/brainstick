@@ -8,7 +8,7 @@
 
 - **Portátil de verdad**: motor, modelo, configuración y logs viven junto al exe en la USB.
 - **Cero instalación**: un binario estático de 7 MB.
-- **GPU si la hay, CPU siempre**: con driver NVIDIA ≥ 551 usa CUDA 12.4 (runtime incluido, sin CUDA Toolkit); si no, CPU. Guarda ambos motores, así la misma USB sirve en cualquier PC sin redescargar.
+- **GPU si la hay, CPU siempre**: con driver NVIDIA ≥ 551 usa CUDA 12.4 (runtime incluido, sin CUDA Toolkit); si no, prueba Vulkan (GPU AMD, Intel o integradas, con el driver que ya tengas) y, si esa GPU no arranca el servidor, vuelve a CPU en la misma sesión. Guarda los motores, así la misma USB sirve en cualquier PC sin redescargar.
 - **Contexto inteligente**: 4096 / 8192 / 16384 tokens según VRAM/RAM en cada arranque.
 - **Seguro por defecto**: solo `127.0.0.1`, CORS limitado a `localhost`, SHA-256 en cada descarga, extracción de zip segura e instalación atómica del motor.
 - **Reanudable**: las descargas cortadas continúan donde se quedaron.
@@ -22,7 +22,7 @@
 
 Si SmartScreen avisa: *Más información → Ejecutar de todos modos*.
 
-Requisitos: Windows 10/11 x64, 7 GB libres, 8 GB de RAM (16 recomendados), GPU NVIDIA opcional. Medido en Windows real: **~99 tokens/s** en un i3 con 32 GB de RAM y RTX 3060 12 GB (CUDA); ~10,5 tokens/s solo CPU con 4 hilos.
+Requisitos: Windows 10/11 x64, 7 GB libres, 8 GB de RAM (16 recomendados), GPU opcional (NVIDIA o con driver Vulkan). Medido en Windows real: **~99 tokens/s** en un i3 con 32 GB de RAM y RTX 3060 12 GB (CUDA); ~10,5 tokens/s solo CPU con 4 hilos.
 
 ## Diagnóstico
 
