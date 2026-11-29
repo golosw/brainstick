@@ -22,7 +22,7 @@
 
 Si SmartScreen avisa: *Más información → Ejecutar de todos modos*.
 
-Requisitos: Windows 10/11 x64, 7 GB libres, 8 GB de RAM (16 recomendados), GPU NVIDIA opcional. Medido en CPU con 4 hilos: ~10,5 tokens/s.
+Requisitos: Windows 10/11 x64, 7 GB libres, 8 GB de RAM (16 recomendados), GPU NVIDIA opcional. Medido en Windows real: **~99 tokens/s** en un i3 con 32 GB de RAM y RTX 3060 12 GB (CUDA); ~10,5 tokens/s solo CPU con 4 hilos.
 
 ## Diagnóstico
 

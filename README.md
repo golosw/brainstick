@@ -38,7 +38,12 @@ Next runs skip the download and go straight to the chat.
 | RAM | 8 GB (16 GB recommended) |
 | GPU (optional) | NVIDIA with driver ≥ 551.61 |
 
-Measured on a real Windows PC, CPU only, 4 threads: **~10.5 tokens/s**.
+Measured on real Windows PCs:
+
+| Hardware | Engine | Speed |
+|---|---|---|
+| Intel Core i3 · 32 GB RAM · RTX 3060 12 GB | CUDA 12.4 | **~99 tokens/s** |
+| CPU only, 4 threads | CPU | ~10.5 tokens/s |
 
 ## Configuration
 
@@ -78,7 +83,7 @@ For a local test binary: `go build -o brainstick . && ./brainstick selftest`.
 
 - Windows x64 only for the end-user flow (the code builds and self-tests on Linux).
 - No driver installation: CUDA needs an NVIDIA driver already present; otherwise CPU is used.
-- The CUDA path is not yet verified end-to-end on real NVIDIA hardware (CPU path is: tested on a real Windows PC).
+- CUDA verified on an RTX 3060 12 GB; other NVIDIA GPUs are expected to work but are untested.
 - The exe is not code-signed.
 
 ## Credits
