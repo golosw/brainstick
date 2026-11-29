@@ -1,0 +1,90 @@
+# 🧠 BrainStick — your private AI on a USB stick
+
+**Plug in. Double-click. Chat.** BrainStick is a single, dependency-free Windows launcher that turns any USB drive into a fully offline AI assistant powered by [llama.cpp](https://github.com/ggml-org/llama.cpp) and NVIDIA's Nemotron 3.5 Bolt model. Nothing gets installed on the PC, no admin rights, no Python, no cloud.
+
+[Español](README.es.md)
+
+[![build](https://github.com/golosw/brainstick/actions/workflows/build.yml/badge.svg)](https://github.com/golosw/brainstick/actions/workflows/build.yml)
+![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+## Why BrainStick
+
+- **Truly portable** — everything (engine, model, config, logs) lives next to the exe on the stick. Carry your AI from PC to PC.
+- **Zero install** — one 7 MB static binary (`CGO_ENABLED=0`). No runtimes, no DLL hunting, no administrator prompt.
+- **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). On any other PC it falls back to the CPU engine. Both engines are kept, so the same stick works everywhere without re-downloading.
+- **Smart context size** — picks 4096 / 8192 / 16384 tokens from available VRAM/RAM at every start.
+- **Safe by default** — the server listens only on `127.0.0.1`, CORS restricted to `localhost`, every download is SHA-256 verified, zip extraction is path-traversal safe, engine installs are atomic.
+- **Resumable** — interrupted downloads continue where they stopped.
+
+## Quick start
+
+1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (the model file is 6.18 GB — too big for FAT32).
+2. Double-click `BrainStick.exe`. The first run downloads the engine (24 MiB CPU, ~727 MiB with CUDA) and the model (6.18 GB) into `data\`.
+3. Your browser opens the chat at `http://127.0.0.1:<port>`.
+4. Press **Enter** in the console window to stop the server, then remove the stick.
+
+Next runs skip the download and go straight to the chat.
+
+> Windows SmartScreen may warn about an unsigned exe: *More info → Run anyway*.
+
+## Requirements
+
+| | Minimum |
+|---|---|
+| OS | Windows 10/11 x64 |
+| Free space on the stick | 7 GB (exFAT) |
+| RAM | 8 GB (16 GB recommended) |
+| GPU (optional) | NVIDIA with driver ≥ 551.61 |
+
+Measured on a real Windows PC, CPU only, 4 threads: **~10.5 tokens/s**.
+
+## Configuration
+
+`data\config.json` is created on first run (see [`config.example.json`](config.example.json)). Useful keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `modo_gpu` | `auto` | `auto` (CUDA if possible) or `cpu` |
+| `contexto_auto` | `true` | Size context from VRAM/RAM; set `false` and `contexto` to force a value |
+| `llama_tag` | `b12843` | Pinned llama.cpp release |
+| `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
+| `puerto_inicial` | `8080` | First port tried; the next free one is used |
+
+Environment variables: `BRAINSTICK_BASE` (data folder), `BRAINSTICK_NO_PAUSE`, `BRAINSTICK_ERROR_LOG`, `BRAINSTICK_DOWNLOADS`.
+
+## Diagnostics
+
+```
+BrainStick.exe diag       # environment, GPU, engines, model, release check (no model download)
+BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset choice, local download
+```
+
+Output of `selftest` on Linux from this repo: `selftest resultado=13/13 exit=0`.
+The last failure is also written to `brainstick-error.log` in your Downloads folder.
+
+## Build from source
+
+Go cross-compiles, no Windows machine needed:
+
+```
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o BrainStick.exe .
+```
+
+For a local test binary: `go build -o brainstick . && ./brainstick selftest`.
+
+## Limitations
+
+- Windows x64 only for the end-user flow (the code builds and self-tests on Linux).
+- No driver installation: CUDA needs an NVIDIA driver already present; otherwise CPU is used.
+- The CUDA path is not yet verified end-to-end on real NVIDIA hardware (CPU path is: tested on a real Windows PC).
+- The exe is not code-signed.
+
+## Credits
+
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for the engine and web UI · NVIDIA Nemotron for the model (downloaded from Hugging Face under its own license — read it before use). BrainStick is not affiliated with NVIDIA or the llama.cpp project.
+
+## License
+
+[MIT](LICENSE)

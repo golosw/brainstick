@@ -1,0 +1,21 @@
+{
+  "_notas": "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver\u003e=551, si no CPU).",
+  "schema": 3,
+  "model_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+  "model_file": "modelo.gguf",
+  "model_sha256": "",
+  "model_min_gb": 7,
+  "llama_api": "https://api.github.com/repos/ggml-org/llama.cpp/releases",
+  "llama_tag": "b12843",
+  "asset_keywords": [
+    "win",
+    "x64",
+    "cpu"
+  ],
+  "modo_gpu": "auto",
+  "cuda_min_driver": 551,
+  "contexto_auto": true,
+  "contexto": 8192,
+  "puerto_inicial": 8080,
+  "espera_servidor_s": 180
+}

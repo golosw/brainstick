@@ -1,0 +1,35 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Self-test
+        env:
+          BRAINSTICK_NO_PAUSE: "1"
+        run: |
+          go build -o brainstick .
+          ./brainstick selftest | tee selftest.txt
+          grep -q 'exit=0' selftest.txt
+      - name: Build Windows exe
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o BrainStick.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrainStick-windows-x64
+          path: BrainStick.exe

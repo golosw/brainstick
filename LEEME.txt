@@ -1,0 +1,5 @@
+1. Copia esta carpeta a una USB formateada en exFAT.
+2. Si Windows avisa SmartScreen, pulsa "Más información" y "Ejecutar de todos modos".
+3. Haz doble clic en BrainStick.exe; la primera vez descargará el motor y el modelo.
+4. Se abrirá el chat en tu navegador; deja la ventana negra abierta mientras lo usas.
+5. Al terminar, pulsa Enter en la ventana negra y ya puedes retirar la USB.

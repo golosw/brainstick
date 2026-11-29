@@ -1,0 +1,36 @@
+# 🧠 BrainStick — tu IA privada en un pendrive
+
+**Conecta, doble clic y a chatear.** BrainStick es un lanzador para Windows de un solo archivo y sin dependencias que convierte cualquier USB en un asistente de IA 100 % local, con [llama.cpp](https://github.com/ggml-org/llama.cpp) y el modelo Nemotron 3.5 Bolt de NVIDIA. No instala nada en el PC, no pide administrador, ni Python, ni nube.
+
+[English](README.md)
+
+## Por qué BrainStick
+
+- **Portátil de verdad**: motor, modelo, configuración y logs viven junto al exe en la USB.
+- **Cero instalación**: un binario estático de 7 MB.
+- **GPU si la hay, CPU siempre**: con driver NVIDIA ≥ 551 usa CUDA 12.4 (runtime incluido, sin CUDA Toolkit); si no, CPU. Guarda ambos motores, así la misma USB sirve en cualquier PC sin redescargar.
+- **Contexto inteligente**: 4096 / 8192 / 16384 tokens según VRAM/RAM en cada arranque.
+- **Seguro por defecto**: solo `127.0.0.1`, CORS limitado a `localhost`, SHA-256 en cada descarga, extracción de zip segura e instalación atómica del motor.
+- **Reanudable**: las descargas cortadas continúan donde se quedaron.
+
+## Uso
+
+1. Descarga `BrainStick.exe` de [Releases](https://github.com/golosw/brainstick/releases) y cópialo a una USB en **exFAT** (el modelo ocupa 6,18 GB).
+2. Doble clic. La primera vez descarga el motor y el modelo en `data\`.
+3. Se abre el chat en el navegador (`http://127.0.0.1:<puerto>`).
+4. Pulsa **Enter** en la ventana negra para detenerlo y retirar la USB.
+
+Si SmartScreen avisa: *Más información → Ejecutar de todos modos*.
+
+Requisitos: Windows 10/11 x64, 7 GB libres, 8 GB de RAM (16 recomendados), GPU NVIDIA opcional. Medido en CPU con 4 hilos: ~10,5 tokens/s.
+
+## Diagnóstico
+
+```
+BrainStick.exe diag
+BrainStick.exe selftest
+```
+
+Configuración, compilación y límites: ver el [README en inglés](README.md). Diseño original: [`docs/ESPECIFICACION.md`](docs/ESPECIFICACION.md).
+
+Licencia [MIT](LICENSE).
