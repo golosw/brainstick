@@ -1,0 +1,48 @@
+name: release
+
+# Al empujar una etiqueta vX.Y.Z: prueba, compila el exe con esa versión,
+# genera SHA256SUMS.txt y crea la release con los dos adjuntos.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Self-test
+        env:
+          BRAINSTICK_NO_PAUSE: "1"
+        run: |
+          go build -o brainstick .
+          ./brainstick selftest | tee selftest.txt
+          grep -q 'exit=0' selftest.txt
+      - name: Build Windows exe
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X main.version=${TAG}" -o BrainStick.exe .
+          # La versión incrustada debe coincidir con la etiqueta
+          go build -ldflags="-X main.version=${TAG}" -o brainstick-ver .
+          test "$(./brainstick-ver version)" = "${TAG}"
+          sha256sum BrainStick.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" BrainStick.exe SHA256SUMS.txt \
+            --title "BrainStick $TAG" --generate-notes --verify-tag

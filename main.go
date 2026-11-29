@@ -83,6 +83,9 @@ type sondaResultado struct {
 	Error    string `json:"error"`
 }
 
+// version se fija al compilar: -ldflags "-X main.version=vX.Y.Z" (la release lo hace sola).
+var version = "dev"
+
 var (
 	baseDir, dataDir, engineDir, enginesRoot, modelsDir, downloadsDir, logsDir string
 	configPath, statePath, logPath                                             string
@@ -965,7 +968,7 @@ func hayAssetCUDA(releases []Release) bool {
 
 func diag(cfg Config, st *State) int {
 	logLinea("INFO", "=== diag: inicio ===")
-	logLinea("INFO", fmt.Sprintf("diag python=no go=%s sistema=%s", runtime.Version(), runtime.GOOS))
+	logLinea("INFO", fmt.Sprintf("diag version=%s go=%s sistema=%s", version, runtime.Version(), runtime.GOOS))
 	logLinea("INFO", "diag BASE="+baseDir)
 	logLinea("INFO", fmt.Sprintf("diag config=%s existe=%t", configPath, existe(configPath)))
 	logLinea("INFO", fmt.Sprintf("diag state=%s existe=%t", statePath, existe(statePath)))
@@ -1209,7 +1212,7 @@ func selftest() int {
 }
 
 func ejecutar() int {
-	fmt.Println("=== BrainStick · IA local en tu USB (llama.cpp) ===")
+	fmt.Printf("=== BrainStick %s · IA local en tu USB (llama.cpp) ===\n", version)
 	cfg, err := cargarConfig()
 	if err != nil {
 		fallo(err.Error())
@@ -1294,6 +1297,10 @@ func ejecutar() int {
 }
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println(version)
+		return
+	}
 	if err := inicializar(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -1304,7 +1311,7 @@ func main() {
 	}
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Println("Uso: BrainStick.exe [diag|selftest]")
+		fmt.Println("Uso: BrainStick.exe [diag|selftest|version]")
 		return
 	}
 	if len(args) > 0 && args[0] == "diag" {

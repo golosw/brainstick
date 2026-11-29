@@ -78,6 +78,15 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o B
 ```
 
 For a local test binary: `go build -o brainstick . && ./brainstick selftest`.
+Add `-X main.version=vX.Y.Z` to `-ldflags` to embed a version (`BrainStick.exe version` prints it; `dev` otherwise).
+
+### Releases
+
+Pushing a tag `vX.Y.Z` runs [`release.yml`](.github/workflows/release.yml): vet, self-test, build the exe with that version embedded, write `SHA256SUMS.txt` and publish both as a GitHub Release.
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
 
 ## Limitations
 
