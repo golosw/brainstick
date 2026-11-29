@@ -45,10 +45,12 @@ var catalogoModelos = []modeloCatalogo{
 		TamGB: 6.18, MinGB: 7.0, Licencia: "OpenMDW 1.1",
 	},
 	{
-		ID: "grande", Nombre: "Mistral Ministral 3 14B Instruct (Q4_K_M)",
-		URL:     "https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF/resolve/main/Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
-		Archivo: "modelo-grande.gguf", SHA256: "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613",
-		TamGB: 8.24, MinGB: 9.2, Licencia: "Apache-2.0",
+		// MoE de 3B activos: lo que no cabe en la GPU (expertos) lo deja llama.cpp en RAM
+		// con --fit (activo por defecto) y sigue yendo rápido. Pide VRAM + RAM >= 30 GB.
+		ID: "grande", Nombre: "Qwen3.6 35B-A3B MoE (Q4_K_M)",
+		URL:     "https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-Q4_K_M.gguf",
+		Archivo: "modelo-grande.gguf", SHA256: "f4ffe03c9139e6a905a5d346f77d9fabdd179367c3280dfd005d1e75ca5ed8c8",
+		TamGB: 20.54, MinGB: 22.0, Licencia: "Apache-2.0",
 	},
 }
 
@@ -70,7 +72,7 @@ func recomendarModelo(ramGB, vramGB, discoGB float64) (string, string) {
 	switch {
 	case discoGB > 0 && discoGB < normal.MinGB:
 		return "ligero", fmt.Sprintf(tr("solo hay %.1f GB libres", "only %.1f GB free"), discoGB)
-	case vramGB >= 11.5 && ramGB >= 12 && (discoGB <= 0 || discoGB >= grande.MinGB):
+	case vramGB >= 11.5 && ramGB+vramGB >= 30 && (discoGB <= 0 || discoGB >= grande.MinGB):
 		return "grande", fmt.Sprintf(tr("GPU con %.0f GB de VRAM", "GPU with %.0f GB of VRAM"), vramGB)
 	case vramGB >= 6:
 		return "normal", fmt.Sprintf(tr("GPU con %.0f GB de VRAM", "GPU with %.0f GB of VRAM"), vramGB)
@@ -151,8 +153,8 @@ func resolverModelo(cfg *Config, entrada *bufio.Reader) error {
 		logLinea("INFO", fmt.Sprintf("Modelo recomendado=%s (RAM %.1f GB, VRAM NVIDIA %.1f GB, disco libre %.1f GB)", rec, ram, nv.VRAMGB, libre))
 		cfg.Modelo = elegirModelo(entrada, rec, motivo)
 		if cfg.Modelo == "grande" && nv.VRAMGB < 11.5 {
-			logLinea("AVISO", tr("El modelo grande sin una GPU de 12 GB irá muy lento (se puede cambiar en data\\config.json, clave modelo)",
-				"The large model without a 12 GB GPU will be very slow (change it in data\\config.json, key modelo)"))
+			logLinea("AVISO", tr("El modelo grande sin una GPU de 12 GB (y 32 GB de RAM) irá muy lento (se puede cambiar en data\\config.json, clave modelo)",
+				"The large model without a 12 GB GPU (and 32 GB of RAM) will be very slow (change it in data\\config.json, key modelo)"))
 		}
 	}
 	cambio, err := aplicarModelo(cfg)

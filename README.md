@@ -14,14 +14,14 @@
 - **Truly portable** — everything (engine, model, config, logs) lives next to the exe on the stick. Carry your AI from PC to PC.
 - **Zero install** — one 7 MB static binary (`CGO_ENABLED=0`). No runtimes, no DLL hunting, no administrator prompt.
 - **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). Without one, it tries the Vulkan engine (AMD, Intel and integrated GPUs, using the graphics driver already installed): `llama-server --list-devices` must see a GPU, and if the server still fails to start on it, BrainStick restarts on the CPU engine in the same session. Engines are kept, so the same stick works everywhere without re-downloading.
-- **A model that fits the machine** — on first run a menu offers three pinned, SHA-256-verified GGUF models and recommends one from RAM, NVIDIA VRAM and free space: `ligero` (Ministral 3 3B, 2.15 GB, for 8 GB PCs and 8 GB sticks), `normal` (Nemotron 3.5 Bolt E4B, 6.18 GB, the default) or `grande` (Ministral 3 14B, 8.24 GB, for 12 GB+ GPUs). Press Enter to accept the recommendation.
+- **A model that fits the machine** — on first run a menu offers three pinned, SHA-256-verified GGUF models and recommends one from RAM, NVIDIA VRAM and free space: `ligero` (Ministral 3 3B, 2.15 GB, for 8 GB PCs and 8 GB sticks), `normal` (Nemotron 3.5 Bolt E4B, 6.18 GB, the default) or `grande` (Qwen3.6 35B-A3B MoE, 20.5 GB, for a 12 GB GPU with 32 GB of RAM, or a 16 GB GPU). Press Enter to accept the recommendation.
 - **Smart context size** — picks 4096 / 8192 / 16384 tokens from available VRAM/RAM at every start.
 - **Safe by default** — the server listens only on `127.0.0.1`, CORS restricted to `localhost`, every download is SHA-256 verified, zip extraction is path-traversal safe, engine installs are atomic.
 - **Resumable** — interrupted downloads continue where they stopped.
 
 ## Quick start
 
-1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (models are 2.15–8.24 GB; the default one is 6.18 GB — too big for FAT32).
+1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (models are 2.15–20.5 GB; the default one is 6.18 GB — too big for FAT32).
 2. Double-click `BrainStick.exe` and pick a model (Enter = recommended). The first run downloads the engine (24 MiB CPU, 37 MiB Vulkan, ~727 MiB with CUDA; a PC without NVIDIA downloads Vulkan and, only if it fails, CPU) and the chosen model into `data\`.
 3. Your browser opens the chat at `http://127.0.0.1:<port>`.
 4. Press **Enter** in the console window to stop the server, then remove the stick.
@@ -35,7 +35,7 @@ Next runs skip the download and go straight to the chat.
 | | Minimum |
 |---|---|
 | OS | Windows 10/11 x64 |
-| Free space on the stick | 2.9 GB (`ligero`), 7 GB (`normal`) or 9.2 GB (`grande`), exFAT |
+| Free space on the stick | 2.9 GB (`ligero`), 7 GB (`normal`) or 22 GB (`grande`, needs a 32 GB stick), exFAT |
 | RAM | 8 GB (16 GB recommended) |
 | GPU (optional) | NVIDIA with driver ≥ 551.61, or any GPU with a Vulkan driver (AMD, Intel) |
 
@@ -115,7 +115,7 @@ git tag v0.2.0 && git push origin v0.2.0
 
 ## Credits
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for the engine and web UI · NVIDIA Nemotron (OpenMDW 1.1) and Mistral Ministral 3 (Apache-2.0) for the models (downloaded from Hugging Face under their own licenses — read them before use). BrainStick is not affiliated with NVIDIA or the llama.cpp project.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for the engine and web UI · NVIDIA Nemotron (OpenMDW 1.1) and Mistral Ministral 3 and Qwen3.6 (Apache-2.0) for the models (downloaded from Hugging Face under their own licenses — read them before use). BrainStick is not affiliated with NVIDIA or the llama.cpp project.
 
 ## License
 

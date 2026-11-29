@@ -1372,8 +1372,8 @@ func selftest() int {
 	normalCat, _ := buscarModelo("normal")
 	marcar("catálogo de modelos coherente", catOK && normalCat.Archivo == "modelo.gguf" && normalCat.SHA256 == hashModeloConfirmado)
 	rec := func(ram, vram, disco float64) string { r, _ := recomendarModelo(ram, vram, disco); return r }
-	marcar("recomendación por RAM/VRAM/disco", rec(7.7, 0, 50) == "ligero" && rec(16, 0, 50) == "normal" && rec(16, 12, 50) == "grande" &&
-		rec(32, 12, 8) == "normal" && rec(16, 0, 5) == "ligero" && rec(8, 8, 50) == "normal" && rec(8, 12, 50) == "normal")
+	marcar("recomendación por RAM/VRAM/disco", rec(7.7, 0, 50) == "ligero" && rec(16, 0, 50) == "normal" && rec(16, 12, 50) == "normal" && rec(32, 12, 50) == "grande" &&
+		rec(16, 16, 50) == "grande" && rec(32, 12, 20) == "normal" && rec(32, 12, 8) == "normal" && rec(16, 0, 5) == "ligero" && rec(8, 8, 50) == "normal" && rec(8, 12, 50) == "normal")
 	el1, okEl1 := interpretarEleccion("", "normal")
 	el2, okEl2 := interpretarEleccion(" 1 ", "normal")
 	el3, okEl3 := interpretarEleccion("Grande", "normal")

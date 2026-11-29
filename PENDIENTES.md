@@ -22,7 +22,7 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Coste:** solicitud/cuenta externa (requiere tu aprobación), integrar la firma en el workflow de la mejora 2. Condiciones del servicio sin verificar aún.
 
 ### 4. [~] Catálogo de modelos según el equipo
-- **Estado (2026-11-29, local, sin publicar):** `modelos.go` con ligero Ministral 3 3B (2,15 GB), normal Nemotron 3.5 Bolt E4B (6,18 GB) y grande Ministral 3 14B (8,24 GB), con hash fijado; menú y recomendación, migración a schema 4, selftest 43/43. Probado en Linux: menú, chat con el ligero y migraciones. Falta: Windows real y medir el grande en una GPU de 12 GB.
+- **Estado (2026-11-29, local, sin publicar):** `modelos.go` con ligero Ministral 3 3B (2,15 GB), normal Nemotron 3.5 Bolt E4B (6,18 GB) y grande Qwen3.6 35B-A3B MoE (20,54 GB), con hash fijado; menú y recomendación, migración a schema 4, selftest 43/43. Probado en Linux: menú, chat con el ligero y migraciones. Falta: Windows real y medir el grande desde BrainStick en la RTX 3060 (arranque con `--fit`, t/s).
 - **Qué:** menú en el primer arranque (o `modelo` en `config.json`) con 2-3 GGUF elegidos por RAM/VRAM: uno ligero para equipos de 8 GB, el Nemotron actual por defecto, y uno mayor para GPU de 12 GB+.
 - **Por qué:** hoy siempre baja 6,18 GB y pide 7 GB libres; un modelo pequeño permitiría USB de 8 GB y PCs modestos. `model_url` ya admite cualquier GGUF, falta la selección y los hashes fijados.
 - **Coste:** elegir y medir los modelos (licencias incluidas), tabla en el código, `selftest` de la selección.

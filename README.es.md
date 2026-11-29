@@ -15,14 +15,14 @@
 
 ## Uso
 
-1. Descarga `BrainStick.exe` de [Releases](https://github.com/golosw/brainstick/releases) y cópialo a una USB en **exFAT** (los modelos ocupan de 2,15 a 8,24 GB; el normal, 6,18 GB).
-2. Doble clic y elige modelo (Intro = el recomendado según tu RAM, VRAM y espacio): `ligero` (Ministral 3 3B, 2,15 GB, para PCs y USB de 8 GB), `normal` (Nemotron 3.5 Bolt E4B, 6,18 GB) o `grande` (Ministral 3 14B, 8,24 GB, para GPU de 12 GB o más). La primera vez descarga el motor y el modelo en `data\`; se cambia con la clave `modelo` de `data\config.json`.
+1. Descarga `BrainStick.exe` de [Releases](https://github.com/golosw/brainstick/releases) y cópialo a una USB en **exFAT** (los modelos ocupan de 2,15 a 20,5 GB; el normal, 6,18 GB).
+2. Doble clic y elige modelo (Intro = el recomendado según tu RAM, VRAM y espacio): `ligero` (Ministral 3 3B, 2,15 GB, para PCs y USB de 8 GB), `normal` (Nemotron 3.5 Bolt E4B, 6,18 GB) o `grande` (Qwen3.6 35B-A3B MoE, 20,5 GB, para GPU de 12 GB o más con 32 GB de RAM, o GPU de 16 GB). La primera vez descarga el motor y el modelo en `data\`; se cambia con la clave `modelo` de `data\config.json`.
 3. Se abre el chat en el navegador (`http://127.0.0.1:<puerto>`).
 4. Pulsa **Enter** en la ventana negra para detenerlo y retirar la USB.
 
 Si SmartScreen avisa: *Más información → Ejecutar de todos modos*.
 
-Requisitos: Windows 10/11 x64, 2,9 / 7 / 9,2 GB libres según el modelo, 8 GB de RAM (16 recomendados), GPU opcional (NVIDIA o con driver Vulkan). Medido en Windows real: **~99 tokens/s** en un i3 con 32 GB de RAM y RTX 3060 12 GB (CUDA); ~10,5 tokens/s solo CPU con 4 hilos.
+Requisitos: Windows 10/11 x64, 2,9 / 7 / 22 GB libres según el modelo, 8 GB de RAM (16 recomendados), GPU opcional (NVIDIA o con driver Vulkan). Medido en Windows real: **~99 tokens/s** en un i3 con 32 GB de RAM y RTX 3060 12 GB (CUDA); ~10,5 tokens/s solo CPU con 4 hilos.
 
 ## Diagnóstico
 
