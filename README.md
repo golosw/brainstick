@@ -14,14 +14,15 @@
 - **Truly portable** — everything (engine, model, config, logs) lives next to the exe on the stick. Carry your AI from PC to PC.
 - **Zero install** — one 7 MB static binary (`CGO_ENABLED=0`). No runtimes, no DLL hunting, no administrator prompt.
 - **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). Without one, it tries the Vulkan engine (AMD, Intel and integrated GPUs, using the graphics driver already installed): `llama-server --list-devices` must see a GPU, and if the server still fails to start on it, BrainStick restarts on the CPU engine in the same session. Engines are kept, so the same stick works everywhere without re-downloading.
+- **A model that fits the machine** — on first run a menu offers three pinned, SHA-256-verified GGUF models and recommends one from RAM, NVIDIA VRAM and free space: `ligero` (Ministral 3 3B, 2.15 GB, for 8 GB PCs and 8 GB sticks), `normal` (Nemotron 3.5 Bolt E4B, 6.18 GB, the default) or `grande` (Ministral 3 14B, 8.24 GB, for 12 GB+ GPUs). Press Enter to accept the recommendation.
 - **Smart context size** — picks 4096 / 8192 / 16384 tokens from available VRAM/RAM at every start.
 - **Safe by default** — the server listens only on `127.0.0.1`, CORS restricted to `localhost`, every download is SHA-256 verified, zip extraction is path-traversal safe, engine installs are atomic.
 - **Resumable** — interrupted downloads continue where they stopped.
 
 ## Quick start
 
-1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (the model file is 6.18 GB — too big for FAT32).
-2. Double-click `BrainStick.exe`. The first run downloads the engine (24 MiB CPU, 37 MiB Vulkan, ~727 MiB with CUDA; a PC without NVIDIA downloads Vulkan and, only if it fails, CPU) and the model (6.18 GB) into `data\`.
+1. Download `BrainStick.exe` from [Releases](https://github.com/golosw/brainstick/releases) and copy it (plus `LEEME.txt` if you like) to a USB drive formatted as **exFAT** (models are 2.15–8.24 GB; the default one is 6.18 GB — too big for FAT32).
+2. Double-click `BrainStick.exe` and pick a model (Enter = recommended). The first run downloads the engine (24 MiB CPU, 37 MiB Vulkan, ~727 MiB with CUDA; a PC without NVIDIA downloads Vulkan and, only if it fails, CPU) and the chosen model into `data\`.
 3. Your browser opens the chat at `http://127.0.0.1:<port>`.
 4. Press **Enter** in the console window to stop the server, then remove the stick.
 
@@ -34,7 +35,7 @@ Next runs skip the download and go straight to the chat.
 | | Minimum |
 |---|---|
 | OS | Windows 10/11 x64 |
-| Free space on the stick | 7 GB (exFAT) |
+| Free space on the stick | 2.9 GB (`ligero`), 7 GB (`normal`) or 9.2 GB (`grande`), exFAT |
 | RAM | 8 GB (16 GB recommended) |
 | GPU (optional) | NVIDIA with driver ≥ 551.61, or any GPU with a Vulkan driver (AMD, Intel) |
 
@@ -53,10 +54,11 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 
 | Key | Default | Meaning |
 |---|---|---|
+| `modelo` | *(empty: menu)* | `ligero`, `normal`, `grande`, or `personalizado` to use `model_url`/`model_sha256`/`model_min_gb` as written. Switching downloads the new one; the old file stays in `data\models` (the console says so) |
 | `modo_gpu` | `auto` | `auto` (CUDA → Vulkan → CPU), `vulkan` (skip CUDA) or `cpu` |
 | `contexto_auto` | `true` | Size context from VRAM/RAM; set `false` and `contexto` to force a value |
 | `llama_tag` | `b12843` | Pinned llama.cpp release |
-| `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
+| `model_url` / `model_sha256` | set by `modelo` | With `modelo=personalizado`, any GGUF; empty hash = the one computed on first download is recorded |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
 | `idioma` | `auto` | Console language: `auto` (Windows UI language), `es` or `en`; anything else falls back to Spanish |
 | `auto_update` | `preguntar` | At startup, check the latest BrainStick release: `preguntar` (ask), `auto` (update without asking) or `off` |
@@ -81,7 +83,7 @@ BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset ch
 BrainStick.exe validar-informes docs/equipos   # check hardware reports (used by CI)
 ```
 
-Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=36/36 exit=0`.
+Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=43/43 exit=0`.
 The last failure is also written to `brainstick-error.log` in your Downloads folder.
 
 ## Build from source
@@ -113,7 +115,7 @@ git tag v0.2.0 && git push origin v0.2.0
 
 ## Credits
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for the engine and web UI · NVIDIA Nemotron for the model (downloaded from Hugging Face under its own license — read it before use). BrainStick is not affiliated with NVIDIA or the llama.cpp project.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for the engine and web UI · NVIDIA Nemotron (OpenMDW 1.1) and Mistral Ministral 3 (Apache-2.0) for the models (downloaded from Hugging Face under their own licenses — read them before use). BrainStick is not affiliated with NVIDIA or the llama.cpp project.
 
 ## License
 

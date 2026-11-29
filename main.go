@@ -32,14 +32,19 @@ import (
 	"time"
 )
 
+const notasConfig = "schema 4: modelo=ligero|normal|grande|personalizado (vacío = menú al arrancar; personalizado usa model_url/model_sha256/model_min_gb); contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan."
+
 const (
 	userAgent            = "brainstick/2.0"
 	hashModeloConfirmado = "c8af2b8aea10a690a1d9491db744a9446660173cb38fc489612b556615a69612"
 )
 
 type Config struct {
-	Notas           string   `json:"_notas"`
-	Schema          int      `json:"schema"`
+	Notas  string `json:"_notas"`
+	Schema int    `json:"schema"`
+	// Modelo: ligero | normal | grande (catálogo con hash fijado) | personalizado
+	// (usa model_url/model_file/model_sha256/model_min_gb). Vacío = menú (mejora 4).
+	Modelo          string   `json:"modelo"`
 	ModelURL        string   `json:"model_url"`
 	ModelFile       string   `json:"model_file"`
 	ModelSHA256     string   `json:"model_sha256"`
@@ -70,7 +75,9 @@ type State struct {
 	VulkanEngineOK bool   `json:"vulkan_engine_ok"`
 	ModelOK        bool   `json:"model_ok"`
 	ModelSHA256    string `json:"model_sha256"`
-	Arranques      int    `json:"arranques"`
+	// ModeloArchivo: a qué archivo corresponde ModelSHA256 (vacío = modelo.gguf antiguo).
+	ModeloArchivo string `json:"modelo_archivo"`
+	Arranques     int    `json:"arranques"`
 }
 
 type Asset struct {
@@ -103,8 +110,8 @@ var (
 
 func configPorDefecto() Config {
 	return Config{
-		Notas:                "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan.",
-		Schema:               3,
+		Notas:                notasConfig,
+		Schema:               4,
 		ModelURL:             "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
 		ModelFile:            "modelo.gguf",
 		ModelSHA256:          "",
@@ -273,8 +280,16 @@ func cargarConfig() (Config, error) {
 		cfg.Schema = 3
 		migrada = true
 	}
+	if cfg.Schema < 4 {
+		_, errArchivo := os.Stat(filepath.Join(modelsDir, cfg.ModelFile))
+		if strings.TrimSpace(cfg.Modelo) == "" {
+			cfg.Modelo = modeloTrasMigrar(cfg, errArchivo == nil)
+		}
+		cfg.Schema = 4
+		migrada = true
+	}
 	if migrada {
-		cfg.Notas = "schema 3: contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan."
+		cfg.Notas = notasConfig
 		if err := escribirJSON(configPath, cfg); err != nil {
 			return cfg, err
 		}
@@ -667,20 +682,21 @@ func instalarEngine(cfg Config, st *State, variant string) (string, string, erro
 
 func instalarModelo(cfg Config, st *State) (string, error) {
 	modelo := filepath.Join(modelsDir, cfg.ModelFile)
-	esperado := strings.ToLower(strings.TrimSpace(cfg.ModelSHA256))
-	if esperado == "" {
-		esperado = strings.ToLower(strings.TrimSpace(st.ModelSHA256))
-	}
-	if esperado == "" {
-		esperado = hashModeloConfirmado
-		logLinea("INFO", tr("Usando SHA256 confirmado en la prueba real de Windows", "Using the SHA256 confirmed in the real Windows test"))
-	}
-	if _, err := os.Stat(modelo); err == nil && st.ModelOK {
+	esperado := hashEsperadoModelo(cfg, st)
+	// Se reutiliza si el estado lo dio por bueno o si hay hash fijado con el que
+	// comprobarlo (p. ej. un modelo del catálogo copiado a mano o elegido antes).
+	if _, err := os.Stat(modelo); err == nil && ((st.ModelOK && archivoDelEstado(st) == cfg.ModelFile) || esperado != "") {
 		real, err := sha256Archivo(modelo)
 		if err != nil {
 			return "", err
 		}
 		if esperado == "" || real == esperado {
+			if !st.ModelOK || st.ModelSHA256 != real || archivoDelEstado(st) != cfg.ModelFile {
+				st.ModelOK, st.ModelSHA256, st.ModeloArchivo = true, real, cfg.ModelFile
+				if err := guardarEstado(st); err != nil {
+					return "", err
+				}
+			}
 			return modelo, nil
 		}
 		logLinea("AVISO", tr("El hash del modelo no coincide; se descarga de nuevo", "The model hash does not match; downloading it again"))
@@ -710,10 +726,30 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 	}
 	st.ModelOK = true
 	st.ModelSHA256 = real
+	st.ModeloArchivo = cfg.ModelFile
 	if err := guardarEstado(st); err != nil {
 		return "", err
 	}
 	return modelo, nil
+}
+
+// hashEsperadoModelo: el de la config (el catálogo lo fija) o, en modelos propios sin
+// hash, el registrado al bajar ese mismo archivo. Vacío = se acepta y se registra.
+func hashEsperadoModelo(cfg Config, st *State) string {
+	if h := strings.ToLower(strings.TrimSpace(cfg.ModelSHA256)); h != "" {
+		return h
+	}
+	if archivoDelEstado(st) == cfg.ModelFile {
+		return strings.ToLower(strings.TrimSpace(st.ModelSHA256))
+	}
+	return ""
+}
+
+func archivoDelEstado(st *State) string {
+	if st.ModeloArchivo == "" {
+		return "modelo.gguf"
+	}
+	return st.ModeloArchivo
 }
 
 func comprobarEntorno(cfg Config, modelo string) error {
@@ -1000,6 +1036,15 @@ func diag(cfg Config, st *State) int {
 	} else {
 		logLinea("INFO", fmt.Sprintf("diag espacio_libre=%.2f GB umbral=%.2f GB", float64(libre)/1e9, cfg.ModelMinGB))
 	}
+	if _, err := aplicarModelo(&cfg); err != nil {
+		logLinea("ERROR", "diag "+err.Error())
+	}
+	libreDiag := 0.0
+	if b, err := espacioLibre(baseDir); err == nil {
+		libreDiag = float64(b) / 1e9
+	}
+	recDiag, motivoDiag := recomendarModelo(memoriaTotalGB(), gpuDiag.VRAMGB, libreDiag)
+	logLinea("INFO", fmt.Sprintf("diag modelo=%q recomendado=%s (%s) ram_total=%.1f GB", cfg.Modelo, recDiag, motivoDiag, memoriaTotalGB()))
 	logLinea("INFO", fmt.Sprintf("diag modelo_url=%s", cfg.ModelURL))
 	tokensDiag, razonDiag := contextoEfectivo(cfg, gpuDiag)
 	logLinea("INFO", fmt.Sprintf("diag modelo_archivo=%s contexto=%d auto=%t motivo=%s hilos_cpu_detectados=%d", cfg.ModelFile, tokensDiag, cfg.ContextoAuto, razonDiag, runtime.NumCPU()))
@@ -1106,7 +1151,7 @@ func selftest() int {
 	configPath = filepath.Join(temporal, "config_viejo.json")
 	os.WriteFile(configPath, []byte(`{"schema":1,"contexto":4096}`), 0o644)
 	cfgMig, errMig := cargarConfig()
-	marcar("migración de config a contexto auto", errMig == nil && cfgMig.Schema == 3 && cfgMig.ContextoAuto && cfgMig.Contexto == 8192)
+	marcar("migración de config a contexto auto", errMig == nil && cfgMig.Schema == 4 && cfgMig.Modelo == "" && cfgMig.ContextoAuto && cfgMig.Contexto == 8192)
 	configPath = configAnt
 
 	p, err := puertoLibre(18080)
@@ -1315,6 +1360,51 @@ func selftest() int {
 	relOff, _ := comprobarActualizacion(cfgUp, bufio.NewReader(strings.NewReader("")))
 	marcar("auto_update=off no consulta", !relOff && configPorDefecto().AutoUpdate == "preguntar")
 
+	// Mejora 4: catálogo de modelos.
+	catOK := len(catalogoModelos) == 3
+	vistos := map[string]bool{}
+	for _, m := range catalogoModelos {
+		_, errHex := hex.DecodeString(m.SHA256)
+		catOK = catOK && len(m.SHA256) == 64 && errHex == nil && m.MinGB > m.TamGB && !vistos[m.ID] && !vistos[m.Archivo] &&
+			strings.HasPrefix(m.URL, "https://huggingface.co/") && strings.HasSuffix(m.URL, ".gguf")
+		vistos[m.ID], vistos[m.Archivo] = true, true
+	}
+	normalCat, _ := buscarModelo("normal")
+	marcar("catálogo de modelos coherente", catOK && normalCat.Archivo == "modelo.gguf" && normalCat.SHA256 == hashModeloConfirmado)
+	rec := func(ram, vram, disco float64) string { r, _ := recomendarModelo(ram, vram, disco); return r }
+	marcar("recomendación por RAM/VRAM/disco", rec(7.7, 0, 50) == "ligero" && rec(16, 0, 50) == "normal" && rec(16, 12, 50) == "grande" &&
+		rec(32, 12, 8) == "normal" && rec(16, 0, 5) == "ligero" && rec(8, 8, 50) == "normal" && rec(8, 12, 50) == "normal")
+	el1, okEl1 := interpretarEleccion("", "normal")
+	el2, okEl2 := interpretarEleccion(" 1 ", "normal")
+	el3, okEl3 := interpretarEleccion("Grande", "normal")
+	_, okEl4 := interpretarEleccion("4", "normal")
+	_, okEl5 := interpretarEleccion("enorme", "normal")
+	marcar("elección en el menú", el1 == "normal" && okEl1 && el2 == "ligero" && okEl2 && el3 == "grande" && okEl3 && !okEl4 && !okEl5)
+	menu := func(txt string) string { return elegirModelo(bufio.NewReader(strings.NewReader(txt)), "ligero", "x") }
+	marcar("menú: respuesta, EOF y basura", menu("2\n") == "normal" && menu("") == "ligero" && menu("zz\nzz\nzz\n") == "ligero" && menu("zz\n3\n") == "grande")
+	cfgM := configPorDefecto()
+	cfgM.Modelo = "ligero"
+	cambioL, errL := aplicarModelo(&cfgM)
+	cfgP := configPorDefecto()
+	cfgP.Modelo, cfgP.ModelURL, cfgP.ModelSHA256 = "personalizado", "https://example.org/x.gguf", ""
+	cambioP, errP := aplicarModelo(&cfgP)
+	cfgX := configPorDefecto()
+	cfgX.Modelo = "raro"
+	_, errX := aplicarModelo(&cfgX)
+	marcar("aplicar modelo a la config", cambioL && errL == nil && cfgM.ModelFile == "modelo-ligero.gguf" && cfgM.ModelMinGB == 2.9 &&
+		!cambioP && errP == nil && cfgP.ModelURL == "https://example.org/x.gguf" && errX != nil)
+	cfgV := configPorDefecto()
+	cfgV2 := configPorDefecto()
+	cfgV2.ModelURL = "https://example.org/x.gguf"
+	marcar("migración a schema 4", modeloTrasMigrar(cfgV, true) == "normal" && modeloTrasMigrar(cfgV, false) == "" && modeloTrasMigrar(cfgV2, true) == "personalizado")
+	stH := &State{ModelSHA256: "abc"}
+	cfgH := configPorDefecto()
+	cfgH.ModelSHA256, cfgH.ModelFile = "", "propio.gguf"
+	sinHash := hashEsperadoModelo(cfgH, stH)
+	stH.ModeloArchivo = "propio.gguf"
+	conHash := hashEsperadoModelo(cfgH, stH)
+	marcar("hash esperado por archivo", sinHash == "" && conHash == "abc" && hashEsperadoModelo(cfgM, stH) == cfgM.ModelSHA256 && archivoDelEstado(&State{}) == "modelo.gguf")
+
 	correctos := 0
 	for _, ok := range tipos {
 		if ok {
@@ -1339,6 +1429,9 @@ func ejecutar() int {
 	idiomaActual = resolverIdioma(os.Getenv("BRAINSTICK_LANG"), cfg.Idioma, idiomaSistema())
 	if relanzado, codigoNuevo := comprobarActualizacion(cfg, entrada); relanzado {
 		return codigoNuevo
+	}
+	if err := resolverModelo(&cfg, entrada); err != nil {
+		fallo(err.Error())
 	}
 	st := &State{}
 	if err := leerJSON(statePath, st); err != nil {
