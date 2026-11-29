@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,6 +53,7 @@ type Config struct {
 	Contexto        int      `json:"contexto"`
 	PuertoInicial   int      `json:"puerto_inicial"`
 	EsperaServidorS int      `json:"espera_servidor_s"`
+	Idioma          string   `json:"idioma"`
 }
 
 type State struct {
@@ -109,6 +111,7 @@ func configPorDefecto() Config {
 		Contexto:        8192,
 		PuertoInicial:   8080,
 		EsperaServidorS: 180,
+		Idioma:          "auto",
 	}
 }
 
@@ -118,7 +121,7 @@ func inicializar() error {
 	} else {
 		exe, err := os.Executable()
 		if err != nil {
-			return fmt.Errorf("no puedo resolver la ruta del ejecutable: %w", err)
+			return fmt.Errorf(tr("no puedo resolver la ruta del ejecutable: %w", "cannot resolve the executable path: %w"), err)
 		}
 		baseDir = filepath.Dir(exe)
 	}
@@ -131,6 +134,7 @@ func inicializar() error {
 	configPath = filepath.Join(dataDir, "config.json")
 	statePath = filepath.Join(dataDir, "state.json")
 	logPath = filepath.Join(logsDir, "lanzador.log")
+	idiomaActual = resolverIdioma(os.Getenv("BRAINSTICK_LANG"), "", idiomaSistema())
 	cliente = &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -143,13 +147,20 @@ func inicializar() error {
 func asegurarDirs() error {
 	for _, d := range []string{dataDir, engineDir, enginesRoot, modelsDir, downloadsDir, logsDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			return fmt.Errorf("no puedo crear %s: %w", d, err)
+			return fmt.Errorf(tr("no puedo crear %s: %w", "cannot create %s: %w"), d, err)
 		}
 	}
 	return nil
 }
 
+var logMu sync.Mutex
+
 func logLinea(nivel, msg string) {
+	logMu.Lock()
+	defer logMu.Unlock()
+	if nivel == "AVISO" {
+		nivel = tr("AVISO", "WARN")
+	}
 	linea := fmt.Sprintf("%s [%s] %s", time.Now().Format("2006-01-02 15:04:05"), nivel, msg)
 	fmt.Println(linea)
 	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
@@ -188,7 +199,7 @@ func registrarFallo(msg string) {
 	dest := logFallosPath()
 	contenido := fmt.Sprintf("%s [brainstick] %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
 	if err := os.WriteFile(dest, []byte(contenido), 0o644); err != nil {
-		logLinea("ERROR", "no se pudo escribir el log de fallos: "+err.Error())
+		logLinea("ERROR", tr("no se pudo escribir el log de fallos: ", "could not write the error log: ")+err.Error())
 	}
 }
 
@@ -196,7 +207,7 @@ func fallo(msg string) {
 	logLinea("ERROR", msg)
 	registrarFallo(msg)
 	if runtime.GOOS == "windows" && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
-		fmt.Print("\nPulsa Enter para salir...")
+		fmt.Print(tr("\nPulsa Enter para salir...", "\nPress Enter to exit..."))
 		bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 	os.Exit(1)
@@ -211,7 +222,7 @@ func leerJSON(path string, dest any) error {
 		return err
 	}
 	if err := json.Unmarshal(b, dest); err != nil {
-		return fmt.Errorf("%s no es JSON válido: %w", filepath.Base(path), err)
+		return fmt.Errorf(tr("%s no es JSON válido: %w", "%s is not valid JSON: %w"), filepath.Base(path), err)
 	}
 	return nil
 }
@@ -230,7 +241,7 @@ func cargarConfig() (Config, error) {
 		if err := escribirJSON(configPath, cfg); err != nil {
 			return cfg, err
 		}
-		logLinea("INFO", "Config creada en "+configPath)
+		logLinea("INFO", tr("Config creada en ", "Config created at ")+configPath)
 		return cfg, nil
 	}
 	if err := leerJSON(configPath, &cfg); err != nil {
@@ -254,7 +265,7 @@ func cargarConfig() (Config, error) {
 		if err := escribirJSON(configPath, cfg); err != nil {
 			return cfg, err
 		}
-		logLinea("INFO", "Config migrada a schema "+fmt.Sprint(cfg.Schema)+" (contexto_auto="+fmt.Sprint(cfg.ContextoAuto)+")")
+		logLinea("INFO", tr("Config migrada a schema ", "Config migrated to schema ")+fmt.Sprint(cfg.Schema)+" (contexto_auto="+fmt.Sprint(cfg.ContextoAuto)+")")
 	}
 	return cfg, nil
 }
@@ -300,11 +311,11 @@ func obtenerReleases(cfg Config) ([]Release, error) {
 	}
 	resp, err := cliente.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("no pude consultar GitHub (%w). ¿Hay internet?", err)
+		return nil, fmt.Errorf(tr("no pude consultar GitHub (%w). ¿Hay internet?", "could not reach GitHub (%w). Is there an internet connection?"), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub respondió HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf(tr("GitHub respondió HTTP %d", "GitHub answered HTTP %d"), resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
@@ -402,7 +413,7 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 	}
 	resp, err := hacerReq(inicio > 0)
 	if err != nil {
-		return fmt.Errorf("fallo de descarga de %s: %w. Vuelve a ejecutar para reanudar", etiqueta, err)
+		return fmt.Errorf(tr("fallo de descarga de %s: %w. Vuelve a ejecutar para reanudar", "download of %s failed: %w. Run again to resume"), etiqueta, err)
 	}
 	if inicio > 0 && resp.StatusCode != http.StatusPartialContent {
 		logLinea("AVISO", etiqueta+": el servidor ignoró Range; se reinicia la descarga")
@@ -411,12 +422,12 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 		inicio = 0
 		resp, err = hacerReq(false)
 		if err != nil {
-			return fmt.Errorf("fallo de descarga de %s: %w", etiqueta, err)
+			return fmt.Errorf(tr("fallo de descarga de %s: %w", "download of %s failed: %w"), etiqueta, err)
 		}
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		resp.Body.Close()
-		return fmt.Errorf("descarga de %s: HTTP %d", etiqueta, resp.StatusCode)
+		return fmt.Errorf(tr("descarga de %s: HTTP %d", "download of %s: HTTP %d"), etiqueta, resp.StatusCode)
 	}
 	total := int64(0)
 	if resp.ContentLength > 0 {
@@ -447,7 +458,7 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 			if total > 0 && ahora.Sub(ultimo) >= time.Second {
 				vel := float64(hecho-inicio) / ahora.Sub(t0).Seconds()
 				eta := float64(total-hecho) / vel
-				fmt.Printf("\r%s: %5.1f%%  quedan ~%.0f min   ", etiqueta, float64(hecho)/float64(total)*100, eta/60)
+				fmt.Printf(tr("\r%s: %5.1f%%  quedan ~%.0f min   ", "\r%s: %5.1f%%  ~%.0f min left   "), etiqueta, float64(hecho)/float64(total)*100, eta/60)
 				ultimo = ahora
 			}
 		}
@@ -462,7 +473,7 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 	resp.Body.Close()
 	fmt.Println()
 	if err != nil {
-		return fmt.Errorf("fallo de descarga de %s: %w. Vuelve a ejecutar para reanudar", etiqueta, err)
+		return fmt.Errorf(tr("fallo de descarga de %s: %w. Vuelve a ejecutar para reanudar", "download of %s failed: %w. Run again to resume"), etiqueta, err)
 	}
 	if parte != dest {
 		os.Remove(dest)
@@ -492,7 +503,7 @@ func encontrarServer(dir string) string {
 func rutaSegura(dest, nombre string) (string, error) {
 	limpio := filepath.Clean(filepath.FromSlash(nombre))
 	if filepath.IsAbs(limpio) || strings.HasPrefix(limpio, "..") {
-		return "", fmt.Errorf("entrada de zip insegura: %s", nombre)
+		return "", fmt.Errorf(tr("entrada de zip insegura: %s", "unsafe zip entry: %s"), nombre)
 	}
 	return filepath.Join(dest, limpio), nil
 }
@@ -500,7 +511,7 @@ func rutaSegura(dest, nombre string) (string, error) {
 func extraerZip(zipPath, destino string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return fmt.Errorf("no pude abrir el zip del motor: %w", err)
+		return fmt.Errorf(tr("no pude abrir el zip del motor: %w", "could not open the engine zip: %w"), err)
 	}
 	defer zr.Close()
 	for _, zf := range zr.File {
@@ -530,7 +541,7 @@ func extraerZip(zipPath, destino string) error {
 		out.Close()
 		rc.Close()
 		if err != nil {
-			return fmt.Errorf("zip corrupto en %s: %w", zf.Name, err)
+			return fmt.Errorf(tr("zip corrupto en %s: %w", "corrupt zip at %s: %w"), zf.Name, err)
 		}
 	}
 	return nil
@@ -539,9 +550,9 @@ func extraerZip(zipPath, destino string) error {
 func instalarEngine(cfg Config, st *State) (string, string, error) {
 	variant, gpu := variantDeseada(cfg)
 	if gpu.Disponible {
-		logLinea("INFO", fmt.Sprintf("GPU detectada: %s driver %s -> motor %s", gpu.Nombre, gpu.Driver, variant))
+		logLinea("INFO", fmt.Sprintf(tr("GPU detectada: %s driver %s -> motor %s", "GPU detected: %s driver %s -> engine %s"), gpu.Nombre, gpu.Driver, variant))
 	} else {
-		logLinea("INFO", "GPU: "+gpu.Razon+" -> motor "+variant)
+		logLinea("INFO", "GPU: "+gpu.Razon+tr(" -> motor ", " -> engine ")+variant)
 	}
 	dir := motorDir(variant)
 	exe := encontrarServer(dir)
@@ -561,7 +572,7 @@ func instalarEngine(cfg Config, st *State) (string, string, error) {
 			if err := guardarEstado(st); err != nil {
 				return "", variant, err
 			}
-			logLinea("INFO", "Motor recuperado de "+stageDir(variant)+" (sin nueva descarga)")
+			logLinea("INFO", tr("Motor recuperado de ", "Engine recovered from ")+stageDir(variant)+tr(" (sin nueva descarga)", " (no new download)"))
 			return recuperado, variant, nil
 		}
 	}
@@ -582,16 +593,16 @@ func instalarEngine(cfg Config, st *State) (string, string, error) {
 						}
 					}
 					guardarEstado(st)
-					logLinea("INFO", "Motor CPU reutilizado de data\\engine (sin nueva descarga)")
+					logLinea("INFO", tr("Motor CPU reutilizado de data\\engine (sin nueva descarga)", "CPU engine reused from data\\engine (no new download)"))
 					return exe, variant, nil
 				} else {
-					logLinea("AVISO", "No pude migrar data\\engine: "+err.Error())
+					logLinea("AVISO", tr("No pude migrar data\\engine: ", "Could not migrate data\\engine: ")+err.Error())
 				}
 			}
 		}
 	}
 
-	logLinea("INFO", "Instalando el motor de IA ("+variant+")...")
+	logLinea("INFO", tr("Instalando el motor de IA (", "Installing the AI engine (")+variant+")...")
 	releases, err := obtenerReleases(cfg)
 	if err != nil {
 		return "", variant, err
@@ -610,13 +621,13 @@ func instalarEngine(cfg Config, st *State) (string, string, error) {
 		}
 	}
 	if len(assets) != necesarios {
-		return "", variant, fmt.Errorf("no encontré el paquete completo de llama.cpp para %s en Windows x64", variant)
+		return "", variant, fmt.Errorf(tr("no encontré el paquete completo de llama.cpp para %s en Windows x64", "could not find the complete llama.cpp package for %s on Windows x64"), variant)
 	}
 	nombres := []string{}
 	for _, a := range assets {
 		nombres = append(nombres, a.Name)
 	}
-	logLinea("INFO", "Paquetes: "+strings.Join(nombres, " + "))
+	logLinea("INFO", tr("Paquetes: ", "Packages: ")+strings.Join(nombres, " + "))
 	stage := stageDir(variant)
 	os.RemoveAll(stage)
 	if err := os.MkdirAll(stage, 0o755); err != nil {
@@ -641,7 +652,7 @@ func instalarEngine(cfg Config, st *State) (string, string, error) {
 	if err := guardarEstado(st); err != nil {
 		return "", variant, err
 	}
-	logLinea("INFO", "Motor instalado: "+elegida.TagName+" ("+variant+")")
+	logLinea("INFO", tr("Motor instalado: ", "Engine installed: ")+elegida.TagName+" ("+variant+")")
 	return finalExe, variant, nil
 }
 
@@ -653,7 +664,7 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 	}
 	if esperado == "" {
 		esperado = hashModeloConfirmado
-		logLinea("INFO", "Usando SHA256 confirmado en la prueba real de Windows")
+		logLinea("INFO", tr("Usando SHA256 confirmado en la prueba real de Windows", "Using the SHA256 confirmed in the real Windows test"))
 	}
 	if _, err := os.Stat(modelo); err == nil && st.ModelOK {
 		real, err := sha256Archivo(modelo)
@@ -663,10 +674,10 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 		if esperado == "" || real == esperado {
 			return modelo, nil
 		}
-		logLinea("AVISO", "El hash del modelo no coincide; se descarga de nuevo")
+		logLinea("AVISO", tr("El hash del modelo no coincide; se descarga de nuevo", "The model hash does not match; downloading it again"))
 		os.Remove(modelo)
 	}
-	logLinea("INFO", "Descargando el modelo de IA (puede tardar un rato)...")
+	logLinea("INFO", tr("Descargando el modelo de IA (puede tardar un rato)...", "Downloading the AI model (this may take a while)..."))
 	logLinea("INFO", "Modelo="+cfg.ModelFile+" URL="+cfg.ModelURL)
 	gpuModelo := detectarNVIDIA()
 	if gpuModelo.Disponible {
@@ -686,7 +697,7 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 		return "", errors.New("el modelo descargado está corrupto (SHA256 incorrecto)")
 	}
 	if esperado == "" {
-		logLinea("AVISO", "SHA256 no configurado; se registra el calculado: "+real)
+		logLinea("AVISO", tr("SHA256 no configurado; se registra el calculado: ", "SHA256 not configured; recording the computed one: ")+real)
 	}
 	st.ModelOK = true
 	st.ModelSHA256 = real
@@ -705,12 +716,12 @@ func comprobarEntorno(cfg Config, modelo string) error {
 	}
 	libre, err := espacioLibre(baseDir)
 	if err != nil {
-		logLinea("AVISO", "No pude medir el espacio libre: "+err.Error())
+		logLinea("AVISO", tr("No pude medir el espacio libre: ", "Could not measure free space: ")+err.Error())
 	} else if float64(libre)/1e9 < cfg.ModelMinGB {
-		return fmt.Errorf("poco espacio libre: %.1f GB. Se necesitan %.1f GB", float64(libre)/1e9, cfg.ModelMinGB)
+		return fmt.Errorf(tr("poco espacio libre: %.1f GB. Se necesitan %.1f GB", "not enough free space: %.1f GB. %.1f GB are needed"), float64(libre)/1e9, cfg.ModelMinGB)
 	}
 	if runtime.GOOS == "windows" {
-		logLinea("AVISO", "Recomendación: formatear la USB en exFAT (FAT32 limita archivos a 4 GB)")
+		logLinea("AVISO", tr("Recomendación: formatear la USB en exFAT (FAT32 limita archivos a 4 GB)", "Tip: format the USB drive as exFAT (FAT32 limits files to 4 GB)"))
 	}
 	return nil
 }
@@ -723,7 +734,7 @@ func puertoLibre(inicial int) (int, error) {
 			return p, nil
 		}
 	}
-	return 0, fmt.Errorf("no encuentro un puerto libre entre %d y %d", inicial, inicial+49)
+	return 0, fmt.Errorf(tr("no encuentro un puerto libre entre %d y %d", "no free port found between %d and %d"), inicial, inicial+49)
 }
 
 func colaLog(path string, n int) string {
@@ -752,7 +763,7 @@ func esperarServidor(puerto int, cmd *exec.Cmd, timeout time.Duration, archivoLo
 				return nil
 			}
 		}
-		fmt.Print("\rCargando el modelo en memoria...")
+		fmt.Print(tr("\rCargando el modelo en memoria...", "\rLoading the model into memory..."))
 		time.Sleep(time.Second)
 	}
 	fmt.Println()
@@ -763,17 +774,17 @@ func abrirNavegador(url string) {
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command("cmd", "/c", "start", "", url)
 		if err := cmd.Start(); err != nil {
-			logLinea("AVISO", "No pude abrir el navegador: "+err.Error()+"  Abre "+url)
+			logLinea("AVISO", tr("No pude abrir el navegador: ", "Could not open the browser: ")+err.Error()+tr("  Abre ", "  Open ")+url)
 		}
 		return
 	}
 	if exe, err := exec.LookPath("xdg-open"); err == nil {
 		if err := exec.Command(exe, url).Start(); err != nil {
-			logLinea("AVISO", "No pude abrir el navegador: "+err.Error()+"  Abre "+url)
+			logLinea("AVISO", tr("No pude abrir el navegador: ", "Could not open the browser: ")+err.Error()+tr("  Abre ", "  Open ")+url)
 		}
 		return
 	}
-	logLinea("INFO", "Abre manualmente "+url)
+	logLinea("INFO", tr("Abre manualmente ", "Open manually ")+url)
 }
 
 func sondear(url string) sondaResultado {
@@ -855,7 +866,7 @@ func promoverStage(variant, dir string) (string, error) {
 	os.RemoveAll(antiguo)
 	finalExe := filepath.Join(dir, relDentro)
 	if _, err := os.Stat(finalExe); err != nil {
-		return "", fmt.Errorf("motor instalado pero no encontré %s: %w", finalExe, err)
+		return "", fmt.Errorf(tr("motor instalado pero no encontré %s: %w", "engine installed but %s was not found: %w"), finalExe, err)
 	}
 	return finalExe, nil
 }
@@ -880,11 +891,11 @@ func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 		if n < 1024 {
 			n = 4096
 		}
-		return n, "ajuste manual en config"
+		return n, tr("ajuste manual en config", "manual setting in config")
 	}
 	ram := memoriaDisponibleGB()
 	vram := gpu.VRAMGB
-	razon := fmt.Sprintf("VRAM %.1f GB, RAM libre %.1f GB", vram, ram)
+	razon := fmt.Sprintf(tr("VRAM %.1f GB, RAM libre %.1f GB", "VRAM %.1f GB, free RAM %.1f GB"), vram, ram)
 	if vram >= 10 || ram >= 16 {
 		return 16384, razon
 	}
@@ -896,17 +907,17 @@ func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 
 func detectarNVIDIA() gpuInfo {
 	if runtime.GOOS != "windows" {
-		return gpuInfo{Razon: "no comprobado (equipo no Windows)"}
+		return gpuInfo{Razon: tr("no comprobado (equipo no Windows)", "not checked (not a Windows machine)")}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader").Output()
 	if err != nil {
-		return gpuInfo{Razon: "no detectada (sin nvidia-smi o sin driver NVIDIA)"}
+		return gpuInfo{Razon: tr("no detectada (sin nvidia-smi o sin driver NVIDIA)", "not detected (no nvidia-smi or no NVIDIA driver)")}
 	}
 	lineas := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lineas) == 0 || strings.TrimSpace(lineas[0]) == "" {
-		return gpuInfo{Razon: "nvidia-smi respondió sin datos"}
+		return gpuInfo{Razon: tr("nvidia-smi respondió sin datos", "nvidia-smi returned no data")}
 	}
 	partes := strings.Split(lineas[0], ",")
 	info := gpuInfo{Disponible: true, Nombre: strings.TrimSpace(partes[0])}
@@ -941,14 +952,14 @@ func variantDeseada(cfg Config) (string, gpuInfo) {
 		return "cpu", gpu
 	}
 	if modo != "" && modo != "auto" {
-		gpu.Razon = "modo_gpu desconocido; se usa CPU"
+		gpu.Razon = tr("modo_gpu desconocido; se usa CPU", "unknown modo_gpu; using CPU")
 		return "cpu", gpu
 	}
 	if !gpu.Disponible {
 		return "cpu", gpu
 	}
 	if gpu.DriverMayor < cfg.CUDAMinDriver {
-		gpu.Razon = fmt.Sprintf("driver %s < %d; se usa CPU", gpu.Driver, cfg.CUDAMinDriver)
+		gpu.Razon = fmt.Sprintf(tr("driver %s < %d; se usa CPU", "driver %s < %d; using CPU"), gpu.Driver, cfg.CUDAMinDriver)
 		return "cpu", gpu
 	}
 	return "cuda12", gpu
@@ -1196,6 +1207,54 @@ func selftest() int {
 	leido, errLectura := os.ReadFile(dest)
 	marcar("descarga local", err == nil && errLectura == nil && string(leido) == string(contenido))
 
+	// Analizador de llama-server con líneas reales de b12843, en trozos que
+	// cortan líneas por la mitad, y con un límite de 300 bytes para server.log.
+	logReal := strings.Join([]string{
+		"0.00.176.187 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 128, kv_unified = 'false'",
+		"0.00.664.553 I slot print_timing: id  0 | task 0 | prompt eval time =      13.87 ms /    32 tokens (    0.43 ms per token,  2306.47 tokens per second)",
+		"0.00.664.562 I slot print_timing: id  0 | task 0 |        eval time =     126.85 ms /    60 tokens (    2.15 ms per token,   465.10 tokens per second)",
+		"0.00.664.564 I slot print_timing: id  0 | task 0 |       total time =     140.73 ms /    92 tokens",
+		"0.00.664.632 I slot      release: id  0 | task 0 | stop processing: n_tokens = 91, truncated = 0",
+		"0.00.698.596 E srv    send_error: task id = 61, error: request (588 tokens) exceeds the available context size (128 tokens), try increasing it",
+		"0.00.698.603 I slot      release: id  0 | task 61 | stop processing: n_tokens = 91, truncated = 0",
+		"0.00.792.867 I slot print_timing: id  0 | task 64 | prompt eval time =       3.61 ms /     4 tokens (    0.90 ms per token,  1108.34 tokens per second)",
+		"0.00.792.875 I slot print_timing: id  0 | task 64 |        eval time =      78.40 ms /    40 tokens (    2.01 ms per token,   497.42 tokens per second)",
+		"0.00.792.898 I slot      release: id  0 | task 64 | stop processing: n_tokens = 120, truncated = 0",
+	}, "\r\n") + "\r\n"
+	var avisos []string
+	var guardado strings.Builder
+	an := nuevoAnalizador(&guardado, 300, 4096, "prueba", "cpu", func(nivel, msg string) { avisos = append(avisos, nivel+" "+msg) })
+	for i := 0; i < len(logReal); i += 37 {
+		fin := min(i+37, len(logReal))
+		an.Write([]byte(logReal[i:fin]))
+	}
+	est := an.Estadisticas()
+	marcar("analizador: 2 respuestas y 100 tokens", est.Peticiones == 2 && est.TokensGenerados == 100 && est.TokensPrompt == 36)
+	marcar("analizador: contexto real 128 y 1 error de contexto", est.ContextoReal == 128 && est.ErroresContexto == 1)
+	tps := est.TpsGeneracion()
+	marcar("analizador: tk/s medio", tps > 487 && tps < 488)
+	cuenta := func(sub string) int {
+		n := 0
+		for _, a := range avisos {
+			if strings.Contains(a, sub) {
+				n++
+			}
+		}
+		return n
+	}
+	marcar("analizador: avisos (recorte, respuesta, 90%, límite)", cuenta("128") >= 3 && cuenta("tk/s") == 2 && cuenta("588") == 1 && len(avisos) == 6)
+	marcar("analizador: server.log limitado", strings.HasPrefix(guardado.String(), logReal[:300]) && strings.Contains(guardado.String(), "[brainstick] server.log"))
+	marcar("resumen de sesión", len(resumenSesion(est, gpuInfo{Razon: "prueba"})) == 4)
+
+	idiomaAnt := idiomaActual
+	marcar("idioma: entorno > config > sistema", resolverIdioma("en", "es", "es") == "en" && resolverIdioma("", "en_US", "es") == "en" && resolverIdioma("auto", "auto", "en-GB") == "en")
+	marcar("idioma: por defecto español", resolverIdioma("", "auto", "") == "es" && resolverIdioma("fr", "", "de_DE.UTF-8") == "es")
+	idiomaActual = "en"
+	ingles := tr("hola", "hello")
+	idiomaActual = "es"
+	marcar("tr() según idioma", ingles == "hello" && tr("hola", "hello") == "hola")
+	idiomaActual = idiomaAnt
+
 	correctos := 0
 	for _, ok := range tipos {
 		if ok {
@@ -1212,11 +1271,12 @@ func selftest() int {
 }
 
 func ejecutar() int {
-	fmt.Printf("=== BrainStick %s · IA local en tu USB (llama.cpp) ===\n", version)
+	fmt.Printf(tr("=== BrainStick %s · IA local en tu USB (llama.cpp) ===\n", "=== BrainStick %s · local AI on your USB drive (llama.cpp) ===\n"), version)
 	cfg, err := cargarConfig()
 	if err != nil {
 		fallo(err.Error())
 	}
+	idiomaActual = resolverIdioma(os.Getenv("BRAINSTICK_LANG"), cfg.Idioma, idiomaSistema())
 	st := &State{}
 	if err := leerJSON(statePath, st); err != nil {
 		fallo(err.Error())
@@ -1229,7 +1289,7 @@ func ejecutar() int {
 	if err != nil {
 		fallo(err.Error())
 	}
-	logLinea("INFO", "Motor en uso: "+variant)
+	logLinea("INFO", tr("Motor en uso: ", "Engine in use: ")+variant)
 	modelo, err = instalarModelo(cfg, st)
 	if err != nil {
 		fallo(err.Error())
@@ -1239,22 +1299,24 @@ func ejecutar() int {
 		fallo(err.Error())
 	}
 	if _, err := os.Stat(engine); err != nil {
-		logLinea("AVISO", "El motor desapareció del disco; reinstalándolo antes de arrancar: "+err.Error())
+		logLinea("AVISO", tr("El motor desapareció del disco; reinstalándolo antes de arrancar: ", "The engine is missing from disk; reinstalling it before starting: ")+err.Error())
 		engine, variant, err = instalarEngine(cfg, st)
 		if err != nil {
 			fallo(err.Error())
 		}
-		logLinea("INFO", "Motor reinstalado: "+variant)
+		logLinea("INFO", tr("Motor reinstalado: ", "Engine reinstalled: ")+variant)
 	}
 	gpuContexto := detectarNVIDIA()
 	tokensContexto, razonContexto := contextoEfectivo(cfg, gpuContexto)
-	logLinea("INFO", fmt.Sprintf("Contexto: auto=%t tokens=%d (%s); un solo slot", cfg.ContextoAuto, tokensContexto, razonContexto))
-	logLinea("INFO", fmt.Sprintf("Arrancando servidor en 127.0.0.1:%d", puerto))
+	logLinea("INFO", fmt.Sprintf(tr("Contexto: auto=%t tokens=%d (%s); un solo slot", "Context: auto=%t tokens=%d (%s); single slot"), cfg.ContextoAuto, tokensContexto, razonContexto))
+	logLinea("INFO", fmt.Sprintf(tr("Arrancando servidor en 127.0.0.1:%d", "Starting server on 127.0.0.1:%d"), puerto))
 	archivoLog := filepath.Join(logsDir, "server.log")
-	logf, err := os.Create(archivoLog)
+	logf, err := abrirServerLog(logsDir)
 	if err != nil {
 		fallo(err.Error())
 	}
+	analizador := nuevoAnalizador(logf, maxServerLogBytes, tokensContexto, razonContexto, variant, logLinea)
+	inicioArranque := time.Now()
 	cmd := exec.Command(engine,
 		"-m", modelo,
 		"--host", "127.0.0.1",
@@ -1263,8 +1325,8 @@ func ejecutar() int {
 		"--parallel", "1",
 		"--cors-origins", "localhost",
 	)
-	cmd.Stdout = logf
-	cmd.Stderr = logf
+	cmd.Stdout = analizador
+	cmd.Stderr = analizador
 	ocultarVentana(cmd)
 	if err := cmd.Start(); err != nil {
 		logf.Close()
@@ -1276,11 +1338,14 @@ func ejecutar() int {
 		registrarFallo(err.Error())
 		codigo = 1
 	} else {
+		analizador.mu.Lock()
+		analizador.stats.SegundosArranque = time.Since(inicioArranque).Seconds()
+		analizador.mu.Unlock()
 		url := fmt.Sprintf("http://127.0.0.1:%d", puerto)
-		logLinea("INFO", "Listo. Abriendo "+url)
+		logLinea("INFO", tr("Listo. Abriendo ", "Ready. Opening ")+url)
 		abrirNavegador(url)
-		fmt.Println("\nDeja esta ventana abierta mientras usas la IA.")
-		fmt.Println("Pulsa Enter para detener el servidor y poder quitar la USB.")
+		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
+		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))
 		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
 			bufio.NewReader(os.Stdin).ReadString('\n')
 		} else {
@@ -1292,7 +1357,10 @@ func ejecutar() int {
 		cmd.Wait()
 	}
 	logf.Close()
-	logLinea("INFO", "Servidor detenido. Ya puedes quitar la USB.")
+	for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {
+		logLinea("INFO", l)
+	}
+	logLinea("INFO", tr("Servidor detenido. Ya puedes quitar la USB.", "Server stopped. You can now remove the USB drive."))
 	return codigo
 }
 

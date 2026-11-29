@@ -25,10 +25,11 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Por qué:** hoy siempre baja 6,18 GB y pide 7 GB libres; un modelo pequeño permitiría USB de 8 GB y PCs modestos. `model_url` ya admite cualquier GGUF, falta la selección y los hashes fijados.
 - **Coste:** elegir y medir los modelos (licencias incluidas), tabla en el código, `selftest` de la selección.
 
-### 5. [ ] Consola en el idioma del sistema
+### 5. [~] Consola en el idioma del sistema
 - **Qué:** mensajes de la ventana negra en español o inglés según el idioma de Windows (`GetUserDefaultUILanguage`), con español por defecto.
 - **Por qué:** el README principal está en inglés pero todos los mensajes del exe están en español; un usuario extranjero no entiende qué hacer en el primer arranque.
 - **Coste:** tabla de cadenas en `main.go` (sin dependencias externas), prueba con ambos idiomas.
+- **Estado (2026-11-29):** hecho en local (`idioma.go`, `tr()` en `main.go`, clave `idioma` y `BRAINSTICK_LANG`); probado en Linux con `es` y `en`. Falta probar la detección real en un Windows en inglés. `diag`/`selftest` siguen en español a propósito.
 
 ## Añadidas por el autor (2026-11-29)
 
@@ -38,12 +39,13 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Opciones:** `auto_update` en `config.json` (`preguntar` por defecto / `auto` / `off`).
 - **Depende de:** la mejora 2 (release automática con `SHA256SUMS.txt`). Riesgo: una release mala llega a todas las USB, por eso la verificación del hash es obligatoria y conviene poder volver al `.old`.
 
-### 7. [ ] Log ampliado: límite de contexto y rendimiento (tk/s)
+### 7. [~] Log ampliado: límite de contexto y rendimiento (tk/s)
 - **Qué:** analizar la salida de `llama-server`, que ya se guarda en `data\logs\server.log` (`main.go:1250`), y resumirla en `lanzador.log` y en la consola:
   - **Límite de contexto:** detectar el error `request (N tokens) exceeds the available context size (M)` (ya visto en una prueba real) y registrar los tokens pedidos frente al contexto disponible, el contexto elegido y su motivo (VRAM/RAM), más una sugerencia clara (nuevo chat o `contexto` mayor).
   - **Rendimiento:** por cada respuesta, los tokens/s de lectura del prompt y de generación, los tokens generados y el uso de contexto. Al cerrar, un resumen de la sesión: media de tk/s, número de peticiones, motor (CPU/CUDA) y hardware (CPU, RAM, GPU/VRAM).
 - **Por qué:** saber por qué falla un chat largo sin abrir `server.log` a mano, y tener cifras comparables entre equipos (p. ej. ~99 tk/s en RTX 3060 frente a ~10,5 en CPU).
 - **Cómo:** leer las líneas de tiempos de `llama-server` (o consultar su endpoint `/metrics` con `--metrics`), probado contra una salida real; rotar `server.log` para que no crezca sin límite en la USB.
+- **Estado (2026-11-29):** hecho en local (`rendimiento.go`): análisis en vivo de stdout/stderr, avisos, resumen al cerrar, `server.log` con tope de 20 MiB y `server.prev.log`. Probado contra llama-server b12843 real en Linux. Falta verlo en Windows con CUDA y el modelo grande. `Estadisticas` queda lista para el informe de la mejora 8.
 
 ### 8. [ ] Recordatorio de colaboración: informe de equipo + ayuda para el PR
 - **Qué:** a partir del **segundo arranque** (contador en `state.json`), al cerrar la sesión la consola ofrece: *"¿Quieres ayudar a mejorar BrainStick compartiendo el rendimiento de tu equipo? [S/n/no volver a preguntar]"*.

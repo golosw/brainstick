@@ -17,5 +17,6 @@
   "contexto_auto": true,
   "contexto": 8192,
   "puerto_inicial": 8080,
-  "espera_servidor_s": 180
+  "espera_servidor_s": 180,
+  "idioma": "auto"
 }

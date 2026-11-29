@@ -56,8 +56,13 @@ Measured on real Windows PCs:
 | `llama_tag` | `b12843` | Pinned llama.cpp release |
 | `model_url` / `model_sha256` | Nemotron 3.5 Bolt Q4_K_M | Any GGUF works; empty hash = built-in hash |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
+| `idioma` | `auto` | Console language: `auto` (Windows UI language), `es` or `en`; anything else falls back to Spanish |
 
-Environment variables: `BRAINSTICK_BASE` (data folder), `BRAINSTICK_NO_PAUSE`, `BRAINSTICK_ERROR_LOG`, `BRAINSTICK_DOWNLOADS`.
+Environment variables: `BRAINSTICK_BASE` (data folder), `BRAINSTICK_NO_PAUSE`, `BRAINSTICK_ERROR_LOG`, `BRAINSTICK_DOWNLOADS`, `BRAINSTICK_LANG` (`es`/`en`, overrides `idioma`). `diag` and `selftest` output stays in Spanish.
+
+### Performance log
+
+While the server runs, the console shows one line per reply (tokens, tk/s, prompt speed, context used) and warns when the server caps the context, when a chat fills 90 % of it, or when a request exceeds it (with the chosen context and why). On exit it prints a session summary (replies, average tk/s, context errors, engine, CPU, RAM, GPU). `data\logs\server.log` is capped at 20 MiB per session; the previous session is kept as `server.prev.log`.
 
 ## Diagnostics
 
@@ -66,7 +71,7 @@ BrainStick.exe diag       # environment, GPU, engines, model, release check (no 
 BrainStick.exe selftest   # offline self-tests: config, ports, SHA-256, asset choice, local download
 ```
 
-Output of `selftest` on Linux from this repo: `selftest resultado=13/13 exit=0`.
+Output of `go build -o bs . && ./bs selftest` on Linux from this repo: `selftest resultado=22/22 exit=0`.
 The last failure is also written to `brainstick-error.log` in your Downloads folder.
 
 ## Build from source

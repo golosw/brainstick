@@ -31,6 +31,8 @@ BrainStick.exe diag
 BrainStick.exe selftest
 ```
 
+Mientras funciona, la consola muestra una línea por respuesta (tokens, tk/s, contexto usado), avisa si el contexto se queda corto y al cerrar resume la sesión. Los mensajes salen en el idioma de Windows (español o inglés); se fuerza con `"idioma": "es"|"en"` en `data\config.json` o con `BRAINSTICK_LANG`.
+
 Configuración, compilación y límites: ver el [README en inglés](README.md). Diseño original: [`docs/ESPECIFICACION.md`](docs/ESPECIFICACION.md).
 
 Licencia [MIT](LICENSE).

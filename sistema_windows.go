@@ -1,0 +1,50 @@
+//go:build windows
+
+package main
+
+import (
+	"syscall"
+	"unsafe"
+)
+
+// nombreCPU lee ProcessorNameString del registro (solo lectura).
+func nombreCPU() string {
+	var k syscall.Handle
+	ruta, _ := syscall.UTF16PtrFromString(`HARDWARE\DESCRIPTION\System\CentralProcessor\0`)
+	if err := syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, ruta, 0, syscall.KEY_READ, &k); err != nil {
+		return "desconocida"
+	}
+	defer syscall.RegCloseKey(k)
+	nombre, _ := syscall.UTF16PtrFromString("ProcessorNameString")
+	buf := make([]uint16, 256)
+	n := uint32(len(buf) * 2)
+	var tipo uint32
+	if err := syscall.RegQueryValueEx(k, nombre, nil, &tipo, (*byte)(unsafe.Pointer(&buf[0])), &n); err != nil {
+		return "desconocida"
+	}
+	return limpiarNombreCPU(syscall.UTF16ToString(buf))
+}
+
+func memoriaTotalGB() float64 {
+	var m memoriaStatusEx
+	m.Length = uint32(unsafe.Sizeof(m))
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
+	ok, _, _ := proc.Call(uintptr(unsafe.Pointer(&m)))
+	if ok == 0 {
+		return 0
+	}
+	return float64(m.TotalPhys) / 1e9
+}
+
+// idiomaSistema usa el idioma de la interfaz de Windows (LANGID primario).
+func idiomaSistema() string {
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
+	id, _, _ := proc.Call()
+	if id == 0 {
+		return ""
+	}
+	if id&0x3ff == 0x0a { // LANG_SPANISH
+		return "es"
+	}
+	return "en"
+}
