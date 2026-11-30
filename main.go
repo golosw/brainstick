@@ -1332,8 +1332,8 @@ func selftest() int {
 	}
 	infOK := textoInforme(dInf)
 	marcar("informe generado pasa la validación", len(validarInforme(infOK)) == 0)
-	saneado := sanearInforme("equipo PC-GONZALO usuario gonzalo en C:\\Users\\gonzalo\\x e 192.168.1.55", []string{"PC-GONZALO", "gonzalo"})
-	marcar("saneado quita equipo, usuario, ruta e IP", !strings.Contains(strings.ToLower(saneado), "gonzalo") && !strings.Contains(saneado, "192.168") && !strings.Contains(saneado, "C:\\"))
+	saneado := sanearInforme("equipo PC-MARTA usuario marta en C:\\Users\\marta\\x e 192.168.7.23", []string{"PC-MARTA", "marta"})
+	marcar("saneado quita equipo, usuario, ruta e IP", !strings.Contains(strings.ToLower(saneado), "marta") && !strings.Contains(saneado, "192.168") && !strings.Contains(saneado, "C:\\"))
 	conRuta := strings.Replace(infOK, "exFAT", "C:\\Users\\pepe\\usb", 1)
 	sinCampo := strings.Replace(infOK, "| Replies |", "| Respuestas |", 1)
 	marcar("validación rechaza ruta privada y campo ausente", len(validarInforme(conRuta)) > 0 && len(validarInforme(sinCampo)) > 0 && len(validarInforme("hola")) > 0)
