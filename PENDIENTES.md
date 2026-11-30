@@ -63,6 +63,9 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Depende de:** la mejora 7 (estadísticas de tk/s). "No volver a preguntar" se guarda en `config.json` (`recordar_colaboracion: false`).
 - **Estado (2026-11-29):** hecho en local (`informe.go`, subcomando `validar-informes`, `docs/equipos/`, plantilla de issue, paso de CI). Probado en Linux con llama-server real (arranque 1 no pregunta; arranque 2 genera y valida el informe; `x` guarda `false`). Falta: probar en Windows (versión, sistema de archivos, apertura de carpeta/enlace) y comprobar en GitHub si el enlace `/new/` con `value=` rellena el contenido.
 
+### 9. [~] Instalar Visual C++ automáticamente si falta
+- Hecha en local (ver ESTADO 2026-11-30); falta probar en Windows limpio.
+
 ## Otras ideas sueltas
 - Probar en un PC sin NVIDIA el exe v0.1.0 (pendiente de verificación, no mejora).
 - [x] No recalcular el SHA-256 del modelo en cada arranque (2026-11-30): huella tamaño+fecha en `state.json` tras verificar; si cambia, se vuelve a calcular entero.

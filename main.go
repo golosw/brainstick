@@ -1443,6 +1443,18 @@ func selftest() int {
 	conHash := hashEsperadoModelo(cfgH, stH)
 	marcar("hash esperado por archivo", sinHash == "" && conHash == "abc" && hashEsperadoModelo(cfgM, stH) == cfgM.ModelSHA256 && archivoDelEstado(&State{}) == "modelo.gguf")
 
+	marcar("VC redist: decisión por código y DLL", necesitaVCRedist(0xc0000135, []string{"msvcp140.dll"}) && !necesitaVCRedist(0xc0000135, nil) && !necesitaVCRedist(1, []string{"msvcp140.dll"}))
+	dllsT := filepath.Join(temporal, "sys32")
+	os.MkdirAll(dllsT, 0o755)
+	os.WriteFile(filepath.Join(dllsT, "vcruntime140.dll"), []byte("x"), 0o644)
+	marcar("VC redist: DLL ausentes", len(faltanDLLsVC(dllsT)) == 2 && len(faltanDLLsVC(temporal)) == 3)
+	okI0, _ := interpretarInstalacionVC(0)
+	okI3, _ := interpretarInstalacionVC(3010)
+	okI1, _ := interpretarInstalacionVC(1638)
+	okIc, _ := interpretarInstalacionVC(1223)
+	okIx, _ := interpretarInstalacionVC(5)
+	marcar("VC redist: códigos del instalador", okI0 && okI3 && okI1 && !okIc && !okIx)
+
 	correctos := 0
 	for _, ok := range tipos {
 		if ok {
@@ -1558,8 +1570,12 @@ func ejecutar() int {
 			fallo(err.Error())
 		}
 		terminado = make(chan struct{})
-		go func(c *exec.Cmd, hecho chan struct{}) { c.Wait(); close(hecho) }(cmd, terminado)
+		var errSalida error
+		go func(c *exec.Cmd, hecho chan struct{}) { errSalida = c.Wait(); close(hecho) }(cmd, terminado)
 		errArranque = esperarServidor(puerto, terminado, time.Duration(cfg.EsperaServidorS)*time.Second, archivoLog)
+		if errors.Is(errArranque, errServidorCerrado) {
+			errArranque = fmt.Errorf("%w (%s: %#x)", errArranque, tr("código de salida", "exit code"), codigoSalida(errSalida))
+		}
 		if errArranque == nil || ultimo || !errors.Is(errArranque, errServidorCerrado) {
 			break
 		}

@@ -118,6 +118,9 @@ func prepararMotor(cfg Config, st *State, v string, nv gpuInfo) (string, gpuInfo
 	if err != nil {
 		return "", nv, err
 	}
+	if err := asegurarRuntimeVC(exe); err != nil {
+		return "", nv, err
+	}
 	if v != "vulkan" {
 		return exe, nv, nil
 	}
