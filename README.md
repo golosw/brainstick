@@ -14,7 +14,7 @@
 - **Truly portable** — everything (engine, model, config, logs) lives next to the exe on the stick. Carry your AI from PC to PC.
 - **Zero install** — one 7 MB static binary (`CGO_ENABLED=0`). No runtimes, no DLL hunting, no administrator prompt.
 - **GPU when available, CPU always** — detects an NVIDIA driver ≥ 551 via `nvidia-smi` and uses CUDA 12.4 (runtime bundled, no CUDA Toolkit needed). Without one, it tries the Vulkan engine (AMD, Intel and integrated GPUs, using the graphics driver already installed): `llama-server --list-devices` must see a GPU, and if the server still fails to start on it, BrainStick restarts on the CPU engine in the same session. Engines are kept, so the same stick works everywhere without re-downloading.
-- **A model that fits the machine** — on first run a menu offers three pinned, SHA-256-verified GGUF models and recommends one from RAM, NVIDIA VRAM and free space: `ligero` (Ministral 3 3B, 2.15 GB, for 8 GB PCs and 8 GB sticks), `normal` (Nemotron 3.5 Bolt E4B, 6.18 GB, the default) or `grande` (Qwen3.6 35B-A3B MoE, 20.5 GB, for a 12 GB GPU with 32 GB of RAM, or a 16 GB GPU). Press Enter to accept the recommendation.
+- **A model that fits the machine** — on every start a menu offers three pinned, SHA-256-verified GGUF models and recommends one from RAM, NVIDIA VRAM and free space: `ligero` (Ministral 3 3B, 2.15 GB, for 8 GB PCs and 8 GB sticks), `normal` (Nemotron 3.5 Bolt E4B, 6.18 GB, the default) or `grande` (Qwen3.6 35B-A3B MoE, 20.5 GB, for a 12 GB GPU with 32 GB of RAM, or a 16 GB GPU). Models accumulate on the stick: if the one recommended for this PC is missing, Enter starts the best one already on the USB and downloads the recommended one in the background while you chat (paused and resumed if you quit), ready for the next start. Set `elegir_modelo` to `fijo` to skip the menu.
 - **Smart context size** — picks 4096 / 8192 / 16384 tokens from available VRAM/RAM at every start.
 - **Safe by default** — the server listens only on `127.0.0.1`, CORS restricted to `localhost`, every download is SHA-256 verified, zip extraction is path-traversal safe, engine installs are atomic.
 - **Resumable** — interrupted downloads continue where they stopped.
@@ -54,7 +54,8 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 
 | Key | Default | Meaning |
 |---|---|---|
-| `modelo` | *(empty: menu)* | `ligero`, `normal`, `grande`, or `personalizado` to use `model_url`/`model_sha256`/`model_min_gb` as written. Switching downloads the new one; the old file stays in `data\models` (the console says so) |
+| `elegir_modelo` | `inicio` | `inicio`: model menu on every start, based on this PC and on what the USB already holds. `fijo`: always use `modelo` |
+| `modelo` | *(empty: menu)* | Last model used: `ligero`, `normal`, `grande`, or `personalizado` to use `model_url`/`model_sha256`/`model_min_gb` as written (no menu). Switching downloads the new one; the old file stays in `data\models` (the console says so) |
 | `modo_gpu` | `auto` | `auto` (CUDA → Vulkan → CPU), `vulkan` (skip CUDA) or `cpu` |
 | `contexto_auto` | `true` | Size context from VRAM/RAM; set `false` and `contexto` to force a value |
 | `llama_tag` | `b12843` | Pinned llama.cpp release |

@@ -1,7 +1,8 @@
 {
-  "_notas": "schema 4: modelo=ligero|normal|grande|personalizado (vacío = menú al arrancar; personalizado usa model_url/model_sha256/model_min_gb); contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver\u003e=551; si no, Vulkan; si no, CPU) | cpu | vulkan.",
-  "schema": 4,
+  "_notas": "schema 5: modelo=ligero|normal|grande|personalizado (último usado; vacío = menú; personalizado usa model_url/model_sha256/model_min_gb y no muestra menú); elegir_modelo=inicio (menú en cada arranque según el equipo, acumula modelos en la USB) | fijo; contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver\u003e=551; si no, Vulkan; si no, CPU) | cpu | vulkan.",
+  "schema": 5,
   "modelo": "",
+  "elegir_modelo": "inicio",
   "model_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
   "model_file": "modelo.gguf",
   "model_sha256": "",

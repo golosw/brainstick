@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-const notasConfig = "schema 4: modelo=ligero|normal|grande|personalizado (vacío = menú al arrancar; personalizado usa model_url/model_sha256/model_min_gb); contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan."
+const notasConfig = "schema 5: modelo=ligero|normal|grande|personalizado (último usado; vacío = menú; personalizado usa model_url/model_sha256/model_min_gb); elegir_modelo=inicio (menú en cada arranque según el equipo, acumula modelos en la USB) | fijo; contexto_auto ajusta -c según VRAM/RAM; modo_gpu=auto (CUDA 12.4 con driver>=551; si no, Vulkan; si no, CPU) | cpu | vulkan."
 
 const (
 	userAgent            = "brainstick/2.0"
@@ -44,7 +44,9 @@ type Config struct {
 	Schema int    `json:"schema"`
 	// Modelo: ligero | normal | grande (catálogo con hash fijado) | personalizado
 	// (usa model_url/model_file/model_sha256/model_min_gb). Vacío = menú (mejora 4).
-	Modelo          string   `json:"modelo"`
+	Modelo string `json:"modelo"`
+	// ElegirModelo: inicio (menú en cada arranque, según el equipo) | fijo (schema 5).
+	ElegirModelo    string   `json:"elegir_modelo"`
 	ModelURL        string   `json:"model_url"`
 	ModelFile       string   `json:"model_file"`
 	ModelSHA256     string   `json:"model_sha256"`
@@ -81,7 +83,15 @@ type State struct {
 	// cambiado, no se vuelve a leer entero en cada arranque (20 GB = minutos).
 	ModeloTam   int64 `json:"modelo_tam"`
 	ModeloMtime int64 `json:"modelo_mtime"`
-	Arranques   int   `json:"arranques"`
+	// Verificados: huella de cada GGUF comprobado (la USB puede acumular varios).
+	Verificados map[string]huellaModelo `json:"modelos_verificados,omitempty"`
+	Arranques   int                     `json:"arranques"`
+}
+
+type huellaModelo struct {
+	SHA256 string `json:"sha256"`
+	Tam    int64  `json:"tam"`
+	Mtime  int64  `json:"mtime"`
 }
 
 type Asset struct {
@@ -115,7 +125,8 @@ var (
 func configPorDefecto() Config {
 	return Config{
 		Notas:                notasConfig,
-		Schema:               4,
+		Schema:               5,
+		ElegirModelo:         "inicio",
 		ModelURL:             "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
 		ModelFile:            "modelo.gguf",
 		ModelSHA256:          "",
@@ -292,6 +303,13 @@ func cargarConfig() (Config, error) {
 		cfg.Schema = 4
 		migrada = true
 	}
+	if cfg.Schema < 5 {
+		if strings.TrimSpace(cfg.ElegirModelo) == "" {
+			cfg.ElegirModelo = "inicio"
+		}
+		cfg.Schema = 5
+		migrada = true
+	}
 	if migrada {
 		cfg.Notas = notasConfig
 		if err := escribirJSON(configPath, cfg); err != nil {
@@ -427,7 +445,20 @@ func elegirAsset(rel Release, cfg Config, variant string) (Asset, bool) {
 	return assets[0], true
 }
 
+// progresoDescarga recibe bytes hechos, total (0 = desconocido) y segundos restantes.
+type progresoDescarga func(hecho, total int64, restanteS float64)
+
 func descargar(url, dest, etiqueta, partePersonalizada string) error {
+	err := descargarCtx(context.Background(), url, dest, etiqueta, partePersonalizada, func(hecho, total int64, restanteS float64) {
+		fmt.Printf(tr("\r%s: %5.1f%%  quedan ~%.0f min   ", "\r%s: %5.1f%%  ~%.0f min left   "), etiqueta, float64(hecho)/float64(total)*100, restanteS/60)
+	})
+	fmt.Println()
+	return err
+}
+
+// descargarCtx: descarga reanudable (archivo .part) que se puede cancelar; el .part
+// se conserva para continuar en otro arranque.
+func descargarCtx(ctx context.Context, url, dest, etiqueta, partePersonalizada string, progreso progresoDescarga) error {
 	parte := partePersonalizada
 	if parte == "" {
 		parte = filepath.Join(downloadsDir, filepath.Base(dest)+".part")
@@ -444,6 +475,7 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 		if err != nil {
 			return nil, err
 		}
+		req = req.WithContext(ctx)
 		if conRange && inicio > 0 {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", inicio))
 		}
@@ -495,8 +527,7 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 			ahora := time.Now()
 			if total > 0 && ahora.Sub(ultimo) >= time.Second {
 				vel := float64(hecho-inicio) / ahora.Sub(t0).Seconds()
-				eta := float64(total-hecho) / vel
-				fmt.Printf(tr("\r%s: %5.1f%%  quedan ~%.0f min   ", "\r%s: %5.1f%%  ~%.0f min left   "), etiqueta, float64(hecho)/float64(total)*100, eta/60)
+				progreso(hecho, total, float64(total-hecho)/vel)
 				ultimo = ahora
 			}
 		}
@@ -509,7 +540,6 @@ func descargar(url, dest, etiqueta, partePersonalizada string) error {
 	}
 	f.Close()
 	resp.Body.Close()
-	fmt.Println()
 	if err != nil {
 		return fmt.Errorf(tr("fallo de descarga de %s: %w. Vuelve a ejecutar para reanudar", "download of %s failed: %w. Run again to resume"), etiqueta, err)
 	}
@@ -699,8 +729,7 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 			return "", err
 		}
 		if esperado == "" || real == esperado {
-			st.ModelOK, st.ModelSHA256, st.ModeloArchivo = true, real, cfg.ModelFile
-			if err := anotarHuella(st, modelo); err != nil {
+			if err := anotarHuella(st, cfg.ModelFile, real, modelo); err != nil {
 				return "", err
 			}
 			return modelo, nil
@@ -730,10 +759,7 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 	if esperado == "" {
 		logLinea("AVISO", tr("SHA256 no configurado; se registra el calculado: ", "SHA256 not configured; recording the computed one: ")+real)
 	}
-	st.ModelOK = true
-	st.ModelSHA256 = real
-	st.ModeloArchivo = cfg.ModelFile
-	if err := anotarHuella(st, modelo); err != nil {
+	if err := anotarHuella(st, cfg.ModelFile, real, modelo); err != nil {
 		return "", err
 	}
 	return modelo, nil
@@ -743,23 +769,49 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 // han cambiado. Si la fecha varía (otra zona horaria en FAT32, copia nueva...) solo
 // se pierde el atajo: se vuelve a calcular el hash entero.
 func huellaVigente(st *State, archivo, esperado, ruta string) bool {
-	if !st.ModelOK || archivoDelEstado(st) != archivo || st.ModeloTam <= 0 {
+	h, ok := huellaDe(st, archivo)
+	if !ok || h.Tam <= 0 {
 		return false
 	}
-	if esperado != "" && st.ModelSHA256 != esperado {
+	if esperado != "" && h.SHA256 != esperado {
 		return false
 	}
 	info, err := os.Stat(ruta)
-	return err == nil && info.Size() == st.ModeloTam && info.ModTime().UnixNano() == st.ModeloMtime
+	return err == nil && info.Size() == h.Tam && info.ModTime().UnixNano() == h.Mtime
 }
 
-// anotarHuella guarda tamaño y fecha del modelo recién verificado junto al estado.
-func anotarHuella(st *State, ruta string) error {
+// huellaDe: la huella guardada para ese archivo; si no hay, la del formato antiguo
+// (un solo modelo en los campos model_ok/model_sha256/modelo_*).
+func huellaDe(st *State, archivo string) (huellaModelo, bool) {
+	if h, ok := st.Verificados[archivo]; ok {
+		return h, true
+	}
+	if st.ModelOK && archivoDelEstado(st) == archivo {
+		return huellaModelo{SHA256: st.ModelSHA256, Tam: st.ModeloTam, Mtime: st.ModeloMtime}, true
+	}
+	return huellaModelo{}, false
+}
+
+// registrarHuella anota tamaño, fecha y hash de un modelo recién verificado (sin guardar).
+func registrarHuella(st *State, archivo, sha, ruta string) error {
 	info, err := os.Stat(ruta)
 	if err != nil {
 		return err
 	}
-	st.ModeloTam, st.ModeloMtime = info.Size(), info.ModTime().UnixNano()
+	if st.Verificados == nil {
+		st.Verificados = map[string]huellaModelo{}
+	}
+	st.Verificados[archivo] = huellaModelo{SHA256: sha, Tam: info.Size(), Mtime: info.ModTime().UnixNano()}
+	return nil
+}
+
+// anotarHuella: registra la huella, marca el modelo como el que está en uso y guarda.
+func anotarHuella(st *State, archivo, sha, ruta string) error {
+	if err := registrarHuella(st, archivo, sha, ruta); err != nil {
+		return err
+	}
+	h := st.Verificados[archivo]
+	st.ModelOK, st.ModelSHA256, st.ModeloArchivo, st.ModeloTam, st.ModeloMtime = true, sha, archivo, h.Tam, h.Mtime
 	return guardarEstado(st)
 }
 
@@ -769,8 +821,8 @@ func hashEsperadoModelo(cfg Config, st *State) string {
 	if h := strings.ToLower(strings.TrimSpace(cfg.ModelSHA256)); h != "" {
 		return h
 	}
-	if archivoDelEstado(st) == cfg.ModelFile {
-		return strings.ToLower(strings.TrimSpace(st.ModelSHA256))
+	if h, ok := huellaDe(st, cfg.ModelFile); ok {
+		return strings.ToLower(strings.TrimSpace(h.SHA256))
 	}
 	return ""
 }
@@ -1181,7 +1233,7 @@ func selftest() int {
 	configPath = filepath.Join(temporal, "config_viejo.json")
 	os.WriteFile(configPath, []byte(`{"schema":1,"contexto":4096}`), 0o644)
 	cfgMig, errMig := cargarConfig()
-	marcar("migración de config a contexto auto", errMig == nil && cfgMig.Schema == 4 && cfgMig.Modelo == "" && cfgMig.ContextoAuto && cfgMig.Contexto == 8192)
+	marcar("migración de config a contexto auto", errMig == nil && cfgMig.Schema == 5 && cfgMig.ElegirModelo == "inicio" && cfgMig.Modelo == "" && cfgMig.ContextoAuto && cfgMig.Contexto == 8192)
 	configPath = configAnt
 
 	p, err := puertoLibre(18080)
@@ -1200,6 +1252,13 @@ func selftest() int {
 	otroArchivo := huellaVigente(stHu, "modelo.gguf", h1, archivoHash)
 	os.Chtimes(archivoHash, infoH.ModTime().Add(time.Hour), infoH.ModTime().Add(time.Hour))
 	tocado := huellaVigente(stHu, "hash.tmp", h1, archivoHash)
+	archivoHash2 := filepath.Join(temporal, "hash2.tmp")
+	os.WriteFile(archivoHash2, []byte("otro"), 0o644)
+	stMu := &State{}
+	errMu := registrarHuella(stMu, "hash2.tmp", "h2", archivoHash2)
+	errMu2 := registrarHuella(stMu, "hash.tmp", h1, archivoHash)
+	marcar("huellas de varios modelos a la vez", errMu == nil && errMu2 == nil && huellaVigente(stMu, "hash2.tmp", "h2", archivoHash2) &&
+		huellaVigente(stMu, "hash.tmp", h1, archivoHash) && hashEsperadoModelo(Config{ModelFile: "hash.tmp"}, stMu) == h1)
 	marcar("huella del modelo evita rehash", vigente && !otroHash && !otroArchivo && !tocado && !huellaVigente(&State{ModelOK: true, ModeloArchivo: "hash.tmp"}, "hash.tmp", "", archivoHash))
 	marcar("parser de driver NVIDIA", driverMayor("560.94") == 560 && driverMayor("531.79") == 531)
 	marcar("parser de VRAM nvidia-smi", primerNumero("12288 MiB") == 12288)
@@ -1420,6 +1479,29 @@ func selftest() int {
 	marcar("elección en el menú", el1 == "normal" && okEl1 && el2 == "ligero" && okEl2 && el3 == "grande" && okEl3 && !okEl4 && !okEl5)
 	menu := func(txt string) string { return elegirModelo(bufio.NewReader(strings.NewReader(txt)), "ligero", "x") }
 	marcar("menú: respuesta, EOF y basura", menu("2\n") == "normal" && menu("") == "ligero" && menu("zz\nzz\nzz\n") == "ligero" && menu("zz\n3\n") == "grande")
+	si := func(ids ...string) map[string]bool {
+		r := map[string]bool{}
+		for _, id := range ids {
+			r[id] = true
+		}
+		return r
+	}
+	pl1 := planificarModelo("grande", si("ligero"), si("ligero", "normal", "grande"))
+	pl2 := planificarModelo("grande", si("ligero"), si("ligero"))
+	pl3 := planificarModelo("normal", si("ligero", "normal"), si())
+	pl4 := planificarModelo("ligero", si("grande"), si("ligero"))
+	pl5 := planificarModelo("normal", si(), si("ligero", "normal"))
+	marcar("plan: usar lo que hay y bajar el recomendado", pl1 == planModelo{"ligero", "grande"} && pl2 == planModelo{"ligero", ""} &&
+		pl3 == planModelo{"normal", ""} && pl4 == planModelo{"ligero", ""} && pl5 == planModelo{"normal", ""})
+	marcar("recomendado ajustado a la USB", ajustarAUSB("grande", si(), si("ligero", "normal")) == "normal" && ajustarAUSB("grande", si("grande"), si()) == "grande" &&
+		ajustarAUSB("normal", si(), si()) == "ligero" && ajustarAUSB("normal", si(), si("ligero", "normal", "grande")) == "normal")
+	menuU := func(txt string) (string, bool) {
+		return menuModelos(bufio.NewReader(strings.NewReader(txt)), pl1, "grande", "x", si("ligero"))
+	}
+	mu1, iu1 := menuU("\n")
+	mu2, iu2 := menuU("")
+	mu3, iu3 := menuU("3\n")
+	marcar("menú de cada arranque: Intro, EOF y número", mu1 == "ligero" && iu1 && mu2 == "ligero" && !iu2 && mu3 == "grande" && !iu3)
 	cfgM := configPorDefecto()
 	cfgM.Modelo = "ligero"
 	cambioL, errL := aplicarModelo(&cfgM)
@@ -1435,7 +1517,7 @@ func selftest() int {
 	cfgV2 := configPorDefecto()
 	cfgV2.ModelURL = "https://example.org/x.gguf"
 	marcar("migración a schema 4", modeloTrasMigrar(cfgV, true) == "normal" && modeloTrasMigrar(cfgV, false) == "" && modeloTrasMigrar(cfgV2, true) == "personalizado")
-	stH := &State{ModelSHA256: "abc"}
+	stH := &State{ModelOK: true, ModelSHA256: "abc"}
 	cfgH := configPorDefecto()
 	cfgH.ModelSHA256, cfgH.ModelFile = "", "propio.gguf"
 	sinHash := hashEsperadoModelo(cfgH, stH)
@@ -1480,9 +1562,12 @@ func ejecutar() int {
 	if relanzado, codigoNuevo := comprobarActualizacion(cfg, entrada); relanzado {
 		return codigoNuevo
 	}
-	if err := resolverModelo(&cfg, entrada); err != nil {
+	modeloFondo, err := resolverModelo(&cfg, entrada)
+	if err != nil {
 		fallo(err.Error())
 	}
+	cancelarFondo := context.CancelFunc(func() {})
+	var resultadoFondo <-chan resultadoFondo
 	st := &State{}
 	if err := leerJSON(statePath, st); err != nil {
 		fallo(err.Error())
@@ -1596,6 +1681,11 @@ func ejecutar() int {
 		url := fmt.Sprintf("http://127.0.0.1:%d", puerto)
 		logLinea("INFO", tr("Listo. Abriendo ", "Ready. Opening ")+url)
 		limpiarOld()
+		if modeloFondo != "" {
+			var ctxFondo context.Context
+			ctxFondo, cancelarFondo = context.WithCancel(context.Background())
+			resultadoFondo = descargarEnFondo(ctxFondo, modeloFondo)
+		}
 		abrirNavegador(url)
 		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
 		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))
@@ -1612,6 +1702,7 @@ func ejecutar() int {
 		<-terminado
 	}
 	logf.Close()
+	cerrarDescargaFondo(cancelarFondo, resultadoFondo, st)
 	for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {
 		logLinea("INFO", l)
 	}

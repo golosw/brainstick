@@ -63,8 +63,13 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - **Depende de:** la mejora 7 (estadísticas de tk/s). "No volver a preguntar" se guarda en `config.json` (`recordar_colaboracion: false`).
 - **Estado (2026-11-29):** hecho en local (`informe.go`, subcomando `validar-informes`, `docs/equipos/`, plantilla de issue, paso de CI). Probado en Linux con llama-server real (arranque 1 no pregunta; arranque 2 genera y valida el informe; `x` guarda `false`). Falta: probar en Windows (versión, sistema de archivos, apertura de carpeta/enlace) y comprobar en GitHub si el enlace `/new/` con `value=` rellena el contenido.
 
-### 9. [~] Instalar Visual C++ automáticamente si falta
-- Hecha en local (ver ESTADO 2026-11-30); falta probar en Windows limpio.
+### 9. [x] Instalar Visual C++ automáticamente si falta
+- Publicada en v0.2.2; falta solo probarla en un Windows limpio.
+
+### 10. [~] Menú de modelo en cada arranque y modelos acumulados en la USB (2026-11-30)
+- Problema real: tras usar la USB en el portátil (Vulkan, se quedó `ligero`), en la torre con RTX arrancaba `ligero` sin dar opción.
+- Hecho en local: menú en cada arranque (`elegir_modelo: inicio`, schema 5) con el estado de cada modelo en la USB; si el recomendado para el equipo no está, Intro arranca el mejor que ya hay y baja el recomendado en segundo plano (pausa/reanuda con `.part`); huella de integridad por modelo para cambiar sin re-hash.
+- Falta: probar en Windows (consola del menú, torre RTX con CUDA + descarga simultánea).
 
 ## Otras ideas sueltas
 - Probar en un PC sin NVIDIA el exe v0.1.0 (pendiente de verificación, no mejora).

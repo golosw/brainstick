@@ -16,7 +16,7 @@
 ## Uso
 
 1. Descarga `BrainStick.exe` de [Releases](https://github.com/golosw/brainstick/releases) y cópialo a una USB en **exFAT** (los modelos ocupan de 2,15 a 20,5 GB; el normal, 6,18 GB).
-2. Doble clic y elige modelo (Intro = el recomendado según tu RAM, VRAM y espacio): `ligero` (Ministral 3 3B, 2,15 GB, para PCs y USB de 8 GB), `normal` (Nemotron 3.5 Bolt E4B, 6,18 GB) o `grande` (Qwen3.6 35B-A3B MoE, 20,5 GB, para GPU de 12 GB o más con 32 GB de RAM, o GPU de 16 GB). La primera vez descarga el motor y el modelo en `data\`; se cambia con la clave `modelo` de `data\config.json`.
+2. Doble clic y elige modelo; el menú sale en cada arranque (Intro = el recomendado según tu RAM, VRAM y espacio): `ligero` (Ministral 3 3B, 2,15 GB, para PCs y USB de 8 GB), `normal` (Nemotron 3.5 Bolt E4B, 6,18 GB) o `grande` (Qwen3.6 35B-A3B MoE, 20,5 GB, para GPU de 12 GB o más con 32 GB de RAM, o GPU de 16 GB). La primera vez descarga el motor y el modelo en `data\`. Los modelos se acumulan en la USB: si el recomendado para ese PC no está, Intro arranca el mejor que ya hay y descarga el recomendado en segundo plano mientras chateas (si cierras, se pausa y sigue en el próximo arranque). Con `elegir_modelo: "fijo"` en `data\config.json` no hay menú y se usa siempre `modelo`.
 3. Se abre el chat en el navegador (`http://127.0.0.1:<puerto>`).
 4. Pulsa **Enter** en la ventana negra para detenerlo y retirar la USB.
 

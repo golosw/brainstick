@@ -3,11 +3,13 @@ package main
 // Catálogo de modelos (mejora 4): tres GGUF con hash fijado, elegidos por tamaño
 // para que BrainStick quepa en USB de 8 GB y PCs modestos (ligero), mantenga el
 // modelo de siempre (normal) o aproveche una GPU de 12 GB o más (grande).
-// La clave "modelo" de config.json elige uno; "personalizado" respeta model_url,
+// La clave "modelo" de config.json guarda el último usado (elegir_modelo=inicio
+// vuelve a preguntar en cada arranque según el equipo); "personalizado" respeta model_url,
 // model_file, model_sha256 y model_min_gb tal cual. Vacía = menú en el primer arranque.
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,62 +118,281 @@ func interpretarEleccion(resp, recomendado string) (string, bool) {
 
 // elegirModelo muestra el menú del primer arranque. Sin consola (EOF) usa el recomendado.
 func elegirModelo(entrada *bufio.Reader, recomendado, motivo string) string {
-	fmt.Println(tr("\nElige el modelo de IA (se descarga una sola vez):", "\nChoose the AI model (downloaded only once):"))
+	id, _ := menuModelos(entrada, planModelo{PorDefecto: recomendado}, recomendado, motivo, nil)
+	return id
+}
+
+// planModelo: qué hace Intro en el menú. Fondo = modelo que se baja mientras se chatea.
+type planModelo struct {
+	PorDefecto string
+	Fondo      string
+}
+
+// planificarModelo decide Intro: el recomendado si ya está en la USB; si no, el mayor
+// ya descargado que no lo supere (y el recomendado se baja en segundo plano si cabe).
+// Sin ninguno aprovechable, el recomendado (descarga antes de arrancar).
+func planificarModelo(recomendado string, enDisco map[string]bool, caben map[string]bool) planModelo {
+	if enDisco[recomendado] {
+		return planModelo{PorDefecto: recomendado}
+	}
+	mejor := ""
+	for _, m := range catalogoModelos {
+		if enDisco[m.ID] {
+			mejor = m.ID
+		}
+		if m.ID == recomendado {
+			break
+		}
+	}
+	if mejor == "" {
+		return planModelo{PorDefecto: recomendado}
+	}
+	p := planModelo{PorDefecto: mejor}
+	if caben[recomendado] {
+		p.Fondo = recomendado
+	}
+	return p
+}
+
+// menuModelos: lista el catálogo con lo que ya hay en la USB. Devuelve el elegido y si
+// se aceptó con Intro (solo entonces se descarga el de fondo; EOF no lo dispara).
+func menuModelos(entrada *bufio.Reader, plan planModelo, recomendado, motivo string, enDisco map[string]bool) (string, bool) {
+	if enDisco == nil {
+		fmt.Println(tr("\nElige el modelo de IA (se descarga una sola vez):", "\nChoose the AI model (downloaded only once):"))
+	} else {
+		fmt.Println(tr("\nModelo de IA para esta sesión:", "\nAI model for this session:"))
+	}
 	for i, m := range catalogoModelos {
+		estado := ""
+		if enDisco != nil {
+			estado = tr("  [hay que descargarlo]", "  [needs download]")
+			if enDisco[m.ID] {
+				estado = tr("  [en la USB]", "  [on the USB]")
+			} else if parte := descargaAMedias(m); parte > 0 {
+				estado = fmt.Sprintf(tr("  [descargado %.0f%%]", "  [%.0f%% downloaded]"), parte*100)
+			}
+		}
 		marca := ""
 		if m.ID == recomendado {
 			marca = tr("  <- recomendado", "  <- recommended")
 		}
-		fmt.Printf("  %d) %-7s %-42s %5.2f GB  %s%s\n", i+1, m.ID, m.Nombre, m.TamGB, m.Licencia, marca)
+		fmt.Printf("  %d) %-7s %-42s %5.2f GB  %s%s%s\n", i+1, m.ID, m.Nombre, m.TamGB, m.Licencia, estado, marca)
+	}
+	intro := fmt.Sprintf(tr("Intro = %s, por %s", "Enter = %s, because of %s"), plan.PorDefecto, motivo)
+	if plan.PorDefecto != recomendado {
+		intro = fmt.Sprintf(tr("Intro = %s (ya en la USB)", "Enter = %s (already on the USB)"), plan.PorDefecto)
+	}
+	if plan.Fondo != "" {
+		intro += fmt.Sprintf(tr(" y descargar %s mientras chateas, para el próximo arranque", " and download %s while you chat, for the next start"), plan.Fondo)
 	}
 	for intento := 0; intento < 3; intento++ {
-		fmt.Printf(tr("Número o nombre [Intro = %s, por %s]: ", "Number or name [Enter = %s, because of %s]: "), recomendado, motivo)
+		fmt.Printf(tr("Número o nombre [%s]: ", "Number or name [%s]: "), intro)
 		resp, err := entrada.ReadString('\n')
 		if err != nil && resp == "" {
 			fmt.Println()
-			return recomendado
+			return plan.PorDefecto, false
 		}
-		if id, ok := interpretarEleccion(resp, recomendado); ok {
-			return id
+		if strings.TrimSpace(resp) == "" {
+			return plan.PorDefecto, true
+		}
+		if id, ok := interpretarEleccion(resp, plan.PorDefecto); ok {
+			return id, false
 		}
 		fmt.Println(tr("Opción no válida.", "Invalid option."))
 	}
-	return recomendado
+	return plan.PorDefecto, false
 }
 
-// resolverModelo: deja la config con un modelo concreto (preguntando si hace falta)
-// y la guarda si ha cambiado.
-func resolverModelo(cfg *Config, entrada *bufio.Reader) error {
-	if strings.TrimSpace(cfg.Modelo) == "" {
+// descargaAMedias: fracción ya bajada de un modelo interrumpido (0 = nada).
+func descargaAMedias(m modeloCatalogo) float64 {
+	fi, err := os.Stat(filepath.Join(downloadsDir, m.Archivo+".part"))
+	if err != nil || m.TamGB <= 0 {
+		return 0
+	}
+	return float64(fi.Size()) / (m.TamGB * 1e9)
+}
+
+// modelosEnDisco: qué modelos del catálogo están ya completos en data/models.
+func modelosEnDisco() map[string]bool {
+	r := map[string]bool{}
+	for _, m := range catalogoModelos {
+		if _, err := os.Stat(filepath.Join(modelsDir, m.Archivo)); err == nil {
+			r[m.ID] = true
+		}
+	}
+	return r
+}
+
+// resolverModelo deja la config con un modelo concreto y la guarda si ha cambiado.
+// Con elegir_modelo=inicio muestra el menú en cada arranque según el equipo y la USB;
+// devuelve el modelo que conviene bajar en segundo plano ("" = ninguno).
+func resolverModelo(cfg *Config, entrada *bufio.Reader) (string, error) {
+	fondo := ""
+	modo := strings.ToLower(strings.TrimSpace(cfg.ElegirModelo))
+	personal := strings.ToLower(strings.TrimSpace(cfg.Modelo)) == modeloPersonalizado
+	if strings.TrimSpace(cfg.Modelo) == "" || (modo != "fijo" && !personal) {
 		libre := 0.0
 		if b, err := espacioLibre(baseDir); err == nil {
 			libre = float64(b) / 1e9
 		}
 		nv := detectarNVIDIA()
 		ram := memoriaTotalGB()
-		rec, motivo := recomendarModelo(ram, nv.VRAMGB, libre)
-		logLinea("INFO", fmt.Sprintf("Modelo recomendado=%s (RAM %.1f GB, VRAM NVIDIA %.1f GB, disco libre %.1f GB)", rec, ram, nv.VRAMGB, libre))
-		cfg.Modelo = elegirModelo(entrada, rec, motivo)
+		// BRAINSTICK_HW=ram:vram simula otro equipo (pruebas del menú).
+		if hw := os.Getenv("BRAINSTICK_HW"); hw != "" {
+			if _, err := fmt.Sscanf(hw, "%f:%f", &ram, &nv.VRAMGB); err != nil {
+				return "", fmt.Errorf("BRAINSTICK_HW=%q no es ram:vram: %w", hw, err)
+			}
+			logLinea("AVISO", "Equipo simulado por BRAINSTICK_HW="+hw)
+		}
+		enDisco := modelosEnDisco()
+		caben := map[string]bool{}
+		for _, m := range catalogoModelos {
+			faltaGB := m.MinGB - m.TamGB*descargaAMedias(m)
+			caben[m.ID] = libre <= 0 || libre >= faltaGB
+		}
+		ideal, motivo := recomendarModelo(ram, nv.VRAMGB, 0)
+		rec := ajustarAUSB(ideal, enDisco, caben)
+		if rec != ideal {
+			motivo = fmt.Sprintf(tr("solo hay %.1f GB libres", "only %.1f GB free"), libre)
+		}
+		plan := planificarModelo(rec, enDisco, caben)
+		logLinea("INFO", fmt.Sprintf("Modelo recomendado=%s (RAM %.1f GB, VRAM NVIDIA %.1f GB, disco libre %.1f GB, en la USB: %s)", rec, ram, nv.VRAMGB, libre, listaIDs(enDisco)))
+		elegido, conIntro := menuModelos(entrada, plan, rec, motivo, enDisco)
+		cfg.Modelo = elegido
+		if conIntro && elegido == plan.PorDefecto {
+			fondo = plan.Fondo
+		}
+		if rec != ideal {
+			logLinea("INFO", fmt.Sprintf(tr("Para este equipo convendría el modelo %s, pero no cabe en la USB (%.1f GB libres)",
+				"The %s model would suit this machine, but it does not fit on the USB drive (%.1f GB free)"), ideal, libre))
+		}
 		if cfg.Modelo == "grande" && nv.VRAMGB < 11.5 {
-			logLinea("AVISO", tr("El modelo grande sin una GPU de 12 GB (y 32 GB de RAM) irá muy lento (se puede cambiar en data\\config.json, clave modelo)",
-				"The large model without a 12 GB GPU (and 32 GB of RAM) will be very slow (change it in data\\config.json, key modelo)"))
+			logLinea("AVISO", tr("El modelo grande sin una GPU de 12 GB (y 32 GB de RAM) irá muy lento",
+				"The large model without a 12 GB GPU (and 32 GB of RAM) will be very slow"))
 		}
 	}
 	cambio, err := aplicarModelo(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if cambio {
 		if err := escribirJSON(configPath, cfg); err != nil {
-			return err
+			return "", err
 		}
 	}
 	logLinea("INFO", fmt.Sprintf(tr("Modelo: %s (%s)", "Model: %s (%s)"), cfg.Modelo, cfg.ModelFile))
-	otrosModelosEnDisco(cfg.ModelFile)
-	return nil
+	if modo == "fijo" {
+		otrosModelosEnDisco(cfg.ModelFile)
+	}
+	return fondo, nil
 }
 
-// otrosModelosEnDisco avisa de GGUF del catálogo que ya no se usan (ocupan la USB).
+// ajustarAUSB: el recomendado por hardware si ya está o cabe; si no, el mayor por
+// debajo que esté o quepa (el ligero como último recurso).
+func ajustarAUSB(ideal string, enDisco, caben map[string]bool) string {
+	elegido := catalogoModelos[0].ID
+	for _, m := range catalogoModelos {
+		if enDisco[m.ID] || caben[m.ID] {
+			elegido = m.ID
+		}
+		if m.ID == ideal {
+			break
+		}
+	}
+	return elegido
+}
+
+func listaIDs(ids map[string]bool) string {
+	r := []string{}
+	for _, m := range catalogoModelos {
+		if ids[m.ID] {
+			r = append(r, m.ID)
+		}
+	}
+	if len(r) == 0 {
+		return "-"
+	}
+	return strings.Join(r, ",")
+}
+
+// resultadoFondo: cómo terminó la descarga en segundo plano.
+type resultadoFondo struct {
+	Modelo    modeloCatalogo
+	SHA256    string
+	Err       error
+	Cancelado bool
+}
+
+// descargarEnFondo baja y verifica un modelo del catálogo mientras se chatea. No toca
+// el estado (lo anota quien recibe el resultado); si se cancela, el .part queda para
+// reanudar en otro arranque.
+func descargarEnFondo(ctx context.Context, id string) <-chan resultadoFondo {
+	salida := make(chan resultadoFondo, 1)
+	m, _ := buscarModelo(id)
+	go func() {
+		r := resultadoFondo{Modelo: m}
+		defer func() { salida <- r }()
+		destino := filepath.Join(modelsDir, m.Archivo)
+		logLinea("INFO", fmt.Sprintf(tr("Descargando el modelo %s (%.1f GB) en segundo plano; podrás elegirlo en el próximo arranque",
+			"Downloading the %s model (%.1f GB) in the background; you can pick it on the next start"), m.ID, m.TamGB))
+		siguiente := 10.0
+		r.Err = descargarCtx(ctx, m.URL, destino, m.ID, "", func(hecho, total int64, restanteS float64) {
+			if pct := float64(hecho) / float64(total) * 100; pct >= siguiente {
+				logLinea("INFO", fmt.Sprintf(tr("Descarga de %s: %.0f%% (quedan ~%.0f min)", "Download of %s: %.0f%% (~%.0f min left)"), m.ID, pct, restanteS/60))
+				for siguiente <= pct {
+					siguiente += 10
+				}
+			}
+		})
+		if ctx.Err() != nil {
+			r.Cancelado, r.Err = true, nil
+			return
+		}
+		if r.Err != nil {
+			return
+		}
+		logLinea("INFO", fmt.Sprintf(tr("Comprobando la integridad de %s...", "Checking the integrity of %s..."), m.ID))
+		real, err := sha256Archivo(destino)
+		if err != nil {
+			r.Err = err
+			return
+		}
+		if real != m.SHA256 {
+			os.Remove(destino)
+			r.Err = fmt.Errorf(tr("el modelo %s descargado está corrupto (SHA256 incorrecto); se borró", "the downloaded %s model is corrupt (wrong SHA256); deleted"), m.ID)
+			return
+		}
+		r.SHA256 = real
+		logLinea("INFO", fmt.Sprintf(tr("Modelo %s descargado y comprobado: elígelo en el próximo arranque", "Model %s downloaded and verified: pick it on the next start"), m.ID))
+	}()
+	return salida
+}
+
+// cerrarDescargaFondo detiene la descarga (si sigue) y anota el modelo si quedó listo.
+func cerrarDescargaFondo(cancelar context.CancelFunc, resultado <-chan resultadoFondo, st *State) {
+	if resultado == nil {
+		return
+	}
+	cancelar()
+	r := <-resultado
+	switch {
+	case r.Cancelado:
+		logLinea("INFO", fmt.Sprintf(tr("Descarga de %s en pausa (%.0f%%); seguirá en el próximo arranque", "Download of %s paused (%.0f%%); it will continue on the next start"), r.Modelo.ID, descargaAMedias(r.Modelo)*100))
+	case r.Err != nil:
+		logLinea("AVISO", tr("Descarga en segundo plano: ", "Background download: ")+r.Err.Error())
+		registrarFallo(r.Err.Error())
+	default:
+		if err := registrarHuella(st, r.Modelo.Archivo, r.SHA256, filepath.Join(modelsDir, r.Modelo.Archivo)); err != nil {
+			logLinea("AVISO", err.Error())
+			return
+		}
+		if err := guardarEstado(st); err != nil {
+			logLinea("AVISO", err.Error())
+		}
+	}
+}
+
+// otrosModelosEnDisco avisa de GGUF del catálogo que ya no se usan (modo fijo).
 func otrosModelosEnDisco(enUso string) {
 	for _, m := range catalogoModelos {
 		if m.Archivo == enUso {
