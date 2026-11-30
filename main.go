@@ -24,11 +24,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -847,7 +849,7 @@ func comprobarEntorno(cfg Config, modelo string) error {
 	} else if float64(libre)/1e9 < cfg.ModelMinGB {
 		return fmt.Errorf(tr("poco espacio libre: %.1f GB. Se necesitan %.1f GB", "not enough free space: %.1f GB. %.1f GB are needed"), float64(libre)/1e9, cfg.ModelMinGB)
 	}
-	if runtime.GOOS == "windows" {
+	if fs := strings.ToUpper(sistemaArchivos(baseDir)); fs == "FAT32" || fs == "FAT" || fs == "VFAT" {
 		logLinea("AVISO", tr("Recomendación: formatear la USB en exFAT (FAT32 limita archivos a 4 GB)", "Tip: format the USB drive as exFAT (FAT32 limits files to 4 GB)"))
 	}
 	return nil
@@ -1409,6 +1411,13 @@ func selftest() int {
 	marcar("analizador: avisos (recorte, respuesta, 90%, límite)", cuenta("128") >= 3 && cuenta("tk/s") == 2 && cuenta("588") == 1 && len(avisos) == 6)
 	marcar("analizador: server.log limitado", strings.HasPrefix(guardado.String(), logReal[:300]) && strings.Contains(guardado.String(), "[brainstick] server.log"))
 	marcar("resumen de sesión", len(resumenSesion(est, gpuInfo{Razon: "prueba"})) == 4)
+	senalPrueba := make(chan os.Signal, 1)
+	conEnter := !esperarEnterOSenal(bufio.NewReader(strings.NewReader("\n")), senalPrueba)
+	conEOF := esperarEnterOSenal(bufio.NewReader(strings.NewReader("")), senalPrueba)
+	lectorParado, _ := io.Pipe()
+	senalPrueba <- syscall.SIGTERM
+	conSenal := esperarEnterOSenal(bufio.NewReader(lectorParado), senalPrueba)
+	marcar("cierre con Enter, ventana cerrada o señal", conEnter && conEOF && conSenal)
 
 	idiomaAnt := idiomaActual
 	marcar("idioma: entorno > config > sistema", resolverIdioma("en", "es", "es") == "en" && resolverIdioma("", "en_US", "es") == "en" && resolverIdioma("auto", "auto", "en-GB") == "en")
@@ -1670,6 +1679,13 @@ func ejecutar() int {
 		logf.Close()
 	}
 	codigo := 0
+	// Cerrar la ventana con la X (CTRL_CLOSE_EVENT, que Go entrega como SIGTERM) o
+	// Ctrl+C: se hace el mismo cierre ordenado que con Enter, sin preguntas. Windows
+	// da unos 5 s antes de matar el proceso.
+	cierreForzado := false
+	senales := make(chan os.Signal, 1)
+	signal.Notify(senales, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(senales)
 	if errArranque != nil {
 		logLinea("ERROR", errArranque.Error())
 		registrarFallo(errArranque.Error())
@@ -1690,9 +1706,17 @@ func ejecutar() int {
 		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
 		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))
 		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
-			entrada.ReadString('\n')
+			cierreForzado = esperarEnterOSenal(entrada, senales)
 		} else {
-			<-terminado
+			select {
+			case <-terminado:
+			case <-senales:
+				cierreForzado = true
+			}
+		}
+		if cierreForzado {
+			logLinea("INFO", tr("Ventana cerrada: cierre rápido (la próxima vez pulsa Enter para cerrar con todas las opciones).",
+				"Window closed: quick shutdown (next time press Enter to close with all options)."))
 		}
 	}
 	select {
@@ -1702,11 +1726,21 @@ func ejecutar() int {
 		<-terminado
 	}
 	logf.Close()
-	cerrarDescargaFondo(cancelarFondo, resultadoFondo, st)
-	for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {
-		logLinea("INFO", l)
+	resumen := func() {
+		for _, l := range resumenSesion(analizador.Estadisticas(), gpuContexto) {
+			logLinea("INFO", l)
+		}
 	}
-	if codigo == 0 && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
+	if cierreForzado {
+		// Primero lo rápido: si la descarga de fondo está comprobando el hash, Windows
+		// puede matar el proceso antes de que acabe (el modelo se comprobará al elegirlo).
+		resumen()
+		cerrarDescargaFondo(cancelarFondo, resultadoFondo, st)
+	} else {
+		cerrarDescargaFondo(cancelarFondo, resultadoFondo, st)
+		resumen()
+	}
+	if codigo == 0 && os.Getenv("BRAINSTICK_NO_PAUSE") == "" && !cierreForzado {
 		sha := st.ModelSHA256
 		if sha == "" {
 			sha = hashModeloConfirmado
@@ -1721,6 +1755,22 @@ func ejecutar() int {
 	}
 	logLinea("INFO", tr("Servidor detenido. Ya puedes quitar la USB.", "Server stopped. You can now remove the USB drive."))
 	return codigo
+}
+
+// esperarEnterOSenal espera a que se pulse Enter o se cierre la ventana. Devuelve true
+// si el cierre fue forzado (señal, o la entrada se cerró sin Enter).
+func esperarEnterOSenal(entrada *bufio.Reader, senales <-chan os.Signal) bool {
+	linea := make(chan error, 1)
+	go func() {
+		_, err := entrada.ReadString('\n')
+		linea <- err
+	}()
+	select {
+	case err := <-linea:
+		return err != nil
+	case <-senales:
+		return true
+	}
 }
 
 func main() {

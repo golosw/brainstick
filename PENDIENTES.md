@@ -66,11 +66,16 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 ### 9. [x] Instalar Visual C++ automáticamente si falta
 - Publicada en v0.2.2; falta solo probarla en un Windows limpio.
 
-### 10. [~] Menú de modelo en cada arranque y modelos acumulados en la USB (2026-11-30)
+### 10. [x] Menú de modelo en cada arranque y modelos acumulados en la USB (2026-11-30)
 - Problema real: tras usar la USB en el portátil (Vulkan, se quedó `ligero`), en la torre con RTX arrancaba `ligero` sin dar opción.
 - Hecho en local: menú en cada arranque (`elegir_modelo: inicio`, schema 5) con el estado de cada modelo en la USB; si el recomendado para el equipo no está, Intro arranca el mejor que ya hay y baja el recomendado en segundo plano (pausa/reanuda con `.part`); huella de integridad por modelo para cambiar sin re-hash.
-- Falta: probar en Windows (consola del menú, torre RTX con CUDA + descarga simultánea).
+- Publicada en v0.2.3. Probada por Gonzalo (2026-11-30): torre RTX según lo esperado y, con la misma USB, el portátil descargó Vulkan y funcionó.
 
 ## Otras ideas sueltas
 - Probar en un PC sin NVIDIA el exe v0.1.0 (pendiente de verificación, no mejora).
 - [x] No recalcular el SHA-256 del modelo en cada arranque (2026-11-30): huella tamaño+fecha en `state.json` tras verificar; si cambia, se vuelve a calcular entero.
+
+### 11. [~] Cierre ordenado al cerrar la ventana con la X (2026-11-30)
+- Problema real (log de Gonzalo): ninguna sesión registraba el resumen → se cierra con la X; sin resumen, sin oferta de informe y sin huella del modelo bajado en segundo plano. Además el aviso de exFAT salía siempre en Windows.
+- Hecho en local: `signal.Notify` (Ctrl+C y CTRL_CLOSE_EVENT→SIGTERM) → mismo cierre que Enter, sin preguntas, resumen primero; aviso de exFAT solo si la USB es FAT/FAT32.
+- Falta: probar la X en Windows real (Windows da ~5 s).
