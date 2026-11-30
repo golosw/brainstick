@@ -65,3 +65,4 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 
 ## Otras ideas sueltas
 - Probar en un PC sin NVIDIA el exe v0.1.0 (pendiente de verificación, no mejora).
+- [x] No recalcular el SHA-256 del modelo en cada arranque (2026-11-30): huella tamaño+fecha en `state.json` tras verificar; si cambia, se vuelve a calcular entero.

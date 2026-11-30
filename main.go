@@ -77,7 +77,11 @@ type State struct {
 	ModelSHA256    string `json:"model_sha256"`
 	// ModeloArchivo: a qué archivo corresponde ModelSHA256 (vacío = modelo.gguf antiguo).
 	ModeloArchivo string `json:"modelo_archivo"`
-	Arranques     int    `json:"arranques"`
+	// Huella (tamaño + fecha) del modelo cuando se verificó su hash: si no ha
+	// cambiado, no se vuelve a leer entero en cada arranque (20 GB = minutos).
+	ModeloTam   int64 `json:"modelo_tam"`
+	ModeloMtime int64 `json:"modelo_mtime"`
+	Arranques   int   `json:"arranques"`
 }
 
 type Asset struct {
@@ -686,16 +690,18 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 	// Se reutiliza si el estado lo dio por bueno o si hay hash fijado con el que
 	// comprobarlo (p. ej. un modelo del catálogo copiado a mano o elegido antes).
 	if _, err := os.Stat(modelo); err == nil && ((st.ModelOK && archivoDelEstado(st) == cfg.ModelFile) || esperado != "") {
+		if huellaVigente(st, cfg.ModelFile, esperado, modelo) {
+			return modelo, nil
+		}
+		logLinea("INFO", tr("Comprobando la integridad del modelo...", "Checking the model integrity..."))
 		real, err := sha256Archivo(modelo)
 		if err != nil {
 			return "", err
 		}
 		if esperado == "" || real == esperado {
-			if !st.ModelOK || st.ModelSHA256 != real || archivoDelEstado(st) != cfg.ModelFile {
-				st.ModelOK, st.ModelSHA256, st.ModeloArchivo = true, real, cfg.ModelFile
-				if err := guardarEstado(st); err != nil {
-					return "", err
-				}
+			st.ModelOK, st.ModelSHA256, st.ModeloArchivo = true, real, cfg.ModelFile
+			if err := anotarHuella(st, modelo); err != nil {
+				return "", err
 			}
 			return modelo, nil
 		}
@@ -727,10 +733,34 @@ func instalarModelo(cfg Config, st *State) (string, error) {
 	st.ModelOK = true
 	st.ModelSHA256 = real
 	st.ModeloArchivo = cfg.ModelFile
-	if err := guardarEstado(st); err != nil {
+	if err := anotarHuella(st, modelo); err != nil {
 		return "", err
 	}
 	return modelo, nil
+}
+
+// huellaVigente: el modelo ya se verificó con este mismo hash y su tamaño y fecha no
+// han cambiado. Si la fecha varía (otra zona horaria en FAT32, copia nueva...) solo
+// se pierde el atajo: se vuelve a calcular el hash entero.
+func huellaVigente(st *State, archivo, esperado, ruta string) bool {
+	if !st.ModelOK || archivoDelEstado(st) != archivo || st.ModeloTam <= 0 {
+		return false
+	}
+	if esperado != "" && st.ModelSHA256 != esperado {
+		return false
+	}
+	info, err := os.Stat(ruta)
+	return err == nil && info.Size() == st.ModeloTam && info.ModTime().UnixNano() == st.ModeloMtime
+}
+
+// anotarHuella guarda tamaño y fecha del modelo recién verificado junto al estado.
+func anotarHuella(st *State, ruta string) error {
+	info, err := os.Stat(ruta)
+	if err != nil {
+		return err
+	}
+	st.ModeloTam, st.ModeloMtime = info.Size(), info.ModTime().UnixNano()
+	return guardarEstado(st)
 }
 
 // hashEsperadoModelo: el de la config (el catálogo lo fija) o, en modelos propios sin
@@ -1163,6 +1193,14 @@ func selftest() int {
 	h1, e1 := sha256Archivo(archivoHash)
 	h2, e2 := sha256Archivo(archivoHash)
 	marcar("SHA256 determinista", e1 == nil && e2 == nil && h1 == h2)
+	infoH, _ := os.Stat(archivoHash)
+	stHu := &State{ModelOK: true, ModelSHA256: h1, ModeloArchivo: "hash.tmp", ModeloTam: infoH.Size(), ModeloMtime: infoH.ModTime().UnixNano()}
+	vigente := huellaVigente(stHu, "hash.tmp", h1, archivoHash)
+	otroHash := huellaVigente(stHu, "hash.tmp", "otro", archivoHash)
+	otroArchivo := huellaVigente(stHu, "modelo.gguf", h1, archivoHash)
+	os.Chtimes(archivoHash, infoH.ModTime().Add(time.Hour), infoH.ModTime().Add(time.Hour))
+	tocado := huellaVigente(stHu, "hash.tmp", h1, archivoHash)
+	marcar("huella del modelo evita rehash", vigente && !otroHash && !otroArchivo && !tocado && !huellaVigente(&State{ModelOK: true, ModeloArchivo: "hash.tmp"}, "hash.tmp", "", archivoHash))
 	marcar("parser de driver NVIDIA", driverMayor("560.94") == 560 && driverMayor("531.79") == 531)
 	marcar("parser de VRAM nvidia-smi", primerNumero("12288 MiB") == 12288)
 	ctxManual, razonManual := contextoEfectivo(Config{ContextoAuto: false, Contexto: 7777}, gpuInfo{})
