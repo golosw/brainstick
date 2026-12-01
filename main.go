@@ -1034,13 +1034,18 @@ func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 	ram := memoriaDisponibleGB()
 	vram := gpu.VRAMGB
 	razon := fmt.Sprintf(tr("VRAM %.1f GB, RAM libre %.1f GB", "VRAM %.1f GB, free RAM %.1f GB"), vram, ram)
+	niveles := [3]int{16384, 8192, 4096}
+	if m, ok := buscarModelo(cfg.Modelo); ok && m.Contextos[0] > 0 {
+		niveles = m.Contextos
+		razon += fmt.Sprintf(tr(", modelo %s", ", model %s"), m.ID)
+	}
 	if vram >= 10 || ram >= 16 {
-		return 16384, razon
+		return niveles[0], razon
 	}
 	if vram >= 6 || ram >= 8 {
-		return 8192, razon
+		return niveles[1], razon
 	}
-	return 4096, razon
+	return niveles[2], razon
 }
 
 func detectarNVIDIA() gpuInfo {
@@ -1268,6 +1273,13 @@ func selftest() int {
 	marcar("contexto manual", ctxManual == 7777 && razonManual != "")
 	ctxAuto, razonAuto := contextoEfectivo(configPorDefecto(), gpuInfo{VRAMGB: 12})
 	marcar("contexto auto según recursos", ctxAuto >= 4096 && ctxAuto <= 16384 && razonAuto != "")
+	cfgGrande := configPorDefecto()
+	cfgGrande.Modelo = "grande"
+	ctxGrande, _ := contextoEfectivo(cfgGrande, gpuInfo{VRAMGB: 12})
+	cfgNormal := configPorDefecto()
+	cfgNormal.Modelo = "normal"
+	ctxNormal, _ := contextoEfectivo(cfgNormal, gpuInfo{VRAMGB: 12})
+	marcar("contexto por modelo (grande 65536, normal 16384)", ctxGrande == 65536 && ctxNormal == 16384)
 
 	falso := Release{Assets: []Asset{
 		{Name: "llama-b1-bin-win-cpu-x64.zip"},

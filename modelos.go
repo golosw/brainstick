@@ -26,6 +26,9 @@ type modeloCatalogo struct {
 	TamGB    float64 // tamaño del GGUF (GB decimales, como el espacio libre)
 	MinGB    float64 // espacio libre exigido antes de descargar
 	Licencia string
+	// Contexto automático por nivel de recursos (alto, medio, bajo); vacío = 16384/8192/4096.
+	// Sirve para modelos cuya caché KV por token es pequeña (atención híbrida).
+	Contextos [3]int
 }
 
 const modeloPersonalizado = "personalizado"
@@ -53,6 +56,10 @@ var catalogoModelos = []modeloCatalogo{
 		URL:     "https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-Q4_K_M.gguf",
 		Archivo: "modelo-grande.gguf", SHA256: "f4ffe03c9139e6a905a5d346f77d9fabdd179367c3280dfd005d1e75ca5ed8c8",
 		TamGB: 20.54, MinGB: 22.0, Licencia: "Apache-2.0",
+		// Híbrido (qwen35moe): solo 10 de 40 capas con atención completa, 2 cabezas KV de 256
+		// → ~20 KB/token en f16 (65536 tokens ≈ 1,3 GB). Además piensa en voz alta: respuestas
+		// de 2-3k tokens llenaban 16384 en 3-4 turnos (log real de la torre, 2026-11-30).
+		Contextos: [3]int{65536, 32768, 16384},
 	},
 }
 
