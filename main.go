@@ -67,7 +67,9 @@ type Config struct {
 	RecordarColaboracion bool `json:"recordar_colaboracion"`
 	// AutoUpdate: preguntar (por defecto) / auto / off (mejora 6).
 	AutoUpdate string `json:"auto_update"`
-	UpdateAPI  string `json:"update_api"`
+	// cerrar_residentes: preguntar (por defecto) | auto | off. Motores llama.cpp/Ollama ya en marcha.
+	CerrarResidentes string `json:"cerrar_residentes"`
+	UpdateAPI        string `json:"update_api"`
 }
 
 type State struct {
@@ -142,6 +144,7 @@ func configPorDefecto() Config {
 		Contexto:             8192,
 		PuertoInicial:        8080,
 		EsperaServidorS:      180,
+		CerrarResidentes:     "preguntar",
 		Idioma:               "auto",
 		RecordarColaboracion: true,
 		AutoUpdate:           "preguntar",
@@ -884,6 +887,7 @@ var errServidorCerrado = errors.New("el servidor se cerró al arrancar")
 func esperarServidor(puerto int, terminado <-chan struct{}, timeout time.Duration, archivoLog string) error {
 	cli := &http.Client{Timeout: 2 * time.Second}
 	t0 := time.Now()
+	avisoCarga := 30 * time.Second
 	for time.Since(t0) < timeout {
 		select {
 		case <-terminado:
@@ -899,10 +903,15 @@ func esperarServidor(puerto int, terminado <-chan struct{}, timeout time.Duratio
 			}
 		}
 		fmt.Print(tr("\rCargando el modelo en memoria...", "\rLoading the model into memory..."))
+		if t := time.Since(t0); t >= avisoCarga {
+			avisoCarga += 30 * time.Second
+			fmt.Println()
+			logLinea("INFO", fmt.Sprintf(tr("Cargando el modelo... %d s (espero hasta %d s)", "Loading the model... %d s (waiting up to %d s)"), int(t.Seconds()), int(timeout.Seconds())))
+		}
 		time.Sleep(time.Second)
 	}
 	fmt.Println()
-	return errors.New("el modelo tardó demasiado en cargar. Cola del log:\n" + colaLog(archivoLog, 15))
+	return fmt.Errorf("el modelo tardó demasiado en cargar (más de %d s). Cola del log:\n%s", int(timeout.Seconds()), colaLog(archivoLog, 15))
 }
 
 func abrirNavegador(url string) {
@@ -1467,6 +1476,29 @@ func selftest() int {
 	_, errLect := lector.ReadString('\n')
 	marcar("no pregunta en el primer arranque", errLect == nil && cfgCol.RecordarColaboracion)
 
+	// Residentes y plazo de carga.
+	marcar("residentes: nombres", esNombreResidente("llama-server.exe") && esNombreResidente("ollama app.exe") && esNombreResidente("ollama") && !esNombreResidente("chrome.exe") && !esNombreResidente("llamativo.exe"))
+	marcar("residentes: ruta de esta USB", esDeEstaUSB(filepath.Join(baseDir, "data", "engines", "cuda12", "llama-server.exe"), baseDir) && !esDeEstaUSB(filepath.Join(filepath.Dir(baseDir), "otra", "llama-server.exe"), baseDir) && !esDeEstaUSB("", baseDir))
+	csvR, _ := parsearProcesosCSV("\"ProcessId\",\"Name\",\"ExecutablePath\"\n\"123\",\"ollama.exe\",\"C:\\Ollama\\ollama.exe\"\n")
+	marcar("residentes: CSV de PowerShell", len(csvR) == 1 && csvR[0].PID == 123 && csvR[0].Ruta == `C:\Ollama\ollama.exe`)
+	var cerrados []int
+	falsoListar := func() ([]procesoResidente, error) {
+		return []procesoResidente{{PID: 1, Nombre: "llama-server", Ruta: filepath.Join(baseDir, "x", "llama-server")}, {PID: 2, Nombre: "ollama", Ruta: "/opt/ollama"}}, nil
+	}
+	falsoMatar := func(pid int) error { cerrados = append(cerrados, pid); return nil }
+	cerrarResiduales("preguntar", bufio.NewReader(strings.NewReader("n\n")), falsoListar, falsoMatar)
+	soloPropio := len(cerrados) == 1 && cerrados[0] == 1
+	cerrados = nil
+	cerrarResiduales("preguntar", bufio.NewReader(strings.NewReader("")), falsoListar, falsoMatar)
+	sinRespuesta := len(cerrados) == 1 && cerrados[0] == 1
+	cerrados = nil
+	cerrarResiduales("preguntar", bufio.NewReader(strings.NewReader("s\n")), falsoListar, falsoMatar)
+	conSi := len(cerrados) == 2
+	cerrados = nil
+	cerrarResiduales("off", bufio.NewReader(strings.NewReader("s\n")), falsoListar, falsoMatar)
+	marcar("residentes: propio siempre, ajeno solo con sí, off no toca", soloPropio && sinRespuesta && conSi && len(cerrados) == 0)
+	marcar("plazo de carga por tamaño", plazoCarga(180, 0) == 180*time.Second && plazoCarga(180, 20542732576) == 20*time.Minute && plazoCarga(1200, 2<<30) == 1200*time.Second)
+
 	// Autoactualización (mejora 6).
 	marcar("versiones: comparación semver", esMasNueva("v0.2.0", "v0.1.9") && esMasNueva("v1.0.0", "v0.9.9") && esMasNueva("v0.10.0", "v0.9.0") && !esMasNueva("v0.1.0", "v0.1.0") && !esMasNueva("v0.1.0", "v0.2.0") && !esMasNueva("v0.2.0", "dev") && !esMasNueva("basura", "v0.1.0"))
 	hSum, okSum := hashDeSumas("aaa  otro.txt\n"+hashModeloConfirmado+"  BrainStick.exe\n", assetExe)
@@ -1583,6 +1615,7 @@ func ejecutar() int {
 	if relanzado, codigoNuevo := comprobarActualizacion(cfg, entrada); relanzado {
 		return codigoNuevo
 	}
+	cerrarResiduales(cfg.CerrarResidentes, entrada, listarResidentes, cerrarProceso)
 	modeloFondo, err := resolverModelo(&cfg, entrada)
 	if err != nil {
 		fallo(err.Error())
@@ -1678,7 +1711,11 @@ func ejecutar() int {
 		terminado = make(chan struct{})
 		var errSalida error
 		go func(c *exec.Cmd, hecho chan struct{}) { errSalida = c.Wait(); close(hecho) }(cmd, terminado)
-		errArranque = esperarServidor(puerto, terminado, time.Duration(cfg.EsperaServidorS)*time.Second, archivoLog)
+		var tamModelo int64
+		if fi, err := os.Stat(modelo); err == nil {
+			tamModelo = fi.Size()
+		}
+		errArranque = esperarServidor(puerto, terminado, plazoCarga(cfg.EsperaServidorS, tamModelo), archivoLog)
 		if errors.Is(errArranque, errServidorCerrado) {
 			errArranque = fmt.Errorf("%w (%s: %#x)", errArranque, tr("código de salida", "exit code"), codigoSalida(errSalida))
 		}

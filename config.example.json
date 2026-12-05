@@ -20,6 +20,7 @@
   "contexto": 8192,
   "puerto_inicial": 8080,
   "espera_servidor_s": 180,
+  "cerrar_residentes": "preguntar",
   "idioma": "auto",
   "recordar_colaboracion": true,
   "auto_update": "preguntar",
