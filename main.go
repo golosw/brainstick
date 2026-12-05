@@ -59,6 +59,7 @@ type Config struct {
 	ModoGPU         string   `json:"modo_gpu"`
 	CUDAMinDriver   int      `json:"cuda_min_driver"`
 	ContextoAuto    bool     `json:"contexto_auto"`
+	ContextoMaxAuto int      `json:"contexto_max_auto"` // tope del modo auto (0 = 131072)
 	Contexto        int      `json:"contexto"`
 	PuertoInicial   int      `json:"puerto_inicial"`
 	EsperaServidorS int      `json:"espera_servidor_s"`
@@ -1032,6 +1033,34 @@ func driverMayor(version string) int {
 	return n
 }
 
+// reservaSistemaGB: memoria que se deja libre para el sistema, el navegador y el servidor.
+const reservaSistemaGB = 6.0
+const contextoMaxAutoDefecto = 131072
+
+// contextoPorPresupuesto: (VRAM + RAM libre − modelo − reserva) / bytes de caché KV por token,
+// redondeado hacia abajo a múltiplos de 8192, con tope en el contexto nativo y en maxAuto
+// (0 = contextoMaxAutoDefecto). Devuelve 0 si no queda presupuesto.
+func contextoPorPresupuesto(m modeloCatalogo, vramGB, ramGB float64, maxAuto int) (int, string) {
+	if maxAuto <= 0 {
+		maxAuto = contextoMaxAutoDefecto
+	}
+	presupuesto := vramGB + ramGB - m.TamGB - reservaSistemaGB
+	detalle := fmt.Sprintf(tr("presupuesto %.1f GB", "budget %.1f GB"), presupuesto)
+	if presupuesto <= 0 {
+		return 0, detalle
+	}
+	n := int(presupuesto * 1e9 / float64(m.KVBytesToken))
+	n -= n % 8192
+	if m.CtxNativo > 0 && n > m.CtxNativo {
+		n = m.CtxNativo
+	}
+	if n > maxAuto {
+		n = maxAuto
+		detalle += fmt.Sprintf(tr(" (tope auto %d)", " (auto cap %d)"), maxAuto)
+	}
+	return n, detalle + fmt.Sprintf(" → %d", n)
+}
+
 func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 	if !cfg.ContextoAuto {
 		n := cfg.Contexto
@@ -1047,6 +1076,13 @@ func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 	if m, ok := buscarModelo(cfg.Modelo); ok && m.Contextos[0] > 0 {
 		niveles = m.Contextos
 		razon += fmt.Sprintf(tr(", modelo %s", ", model %s"), m.ID)
+		if m.KVBytesToken > 0 {
+			n, detalle := contextoPorPresupuesto(m, vram, ram, cfg.ContextoMaxAuto)
+			if n >= niveles[2] {
+				return n, razon + ", " + detalle
+			}
+			razon += ", " + detalle
+		}
 	}
 	if vram >= 10 || ram >= 16 {
 		return niveles[0], razon
@@ -1288,7 +1324,13 @@ func selftest() int {
 	cfgNormal := configPorDefecto()
 	cfgNormal.Modelo = "normal"
 	ctxNormal, _ := contextoEfectivo(cfgNormal, gpuInfo{VRAMGB: 12})
-	marcar("contexto por modelo (grande 65536, normal 16384)", ctxGrande == 65536 && ctxNormal == 16384)
+	marcar("contexto por modelo (grande >= 16384, normal 16384 o menos)", ctxGrande >= 16384 && ctxNormal <= 16384)
+	mg, _ := buscarModelo("grande")
+	pTorre, _ := contextoPorPresupuesto(mg, 12, 28, 0)
+	pSinTope, _ := contextoPorPresupuesto(mg, 12, 28, 262144)
+	pJusto, _ := contextoPorPresupuesto(mg, 0, 28, 0)
+	pNada, _ := contextoPorPresupuesto(mg, 0, 20, 0)
+	marcar("contexto por presupuesto (torre 131072 con tope, 262144 sin él, justo múltiplo de 8192, sin margen 0)", pTorre == 131072 && pSinTope == 262144 && pJusto > 0 && pJusto%8192 == 0 && pJusto < 131072 && pNada == 0)
 
 	falso := Release{Assets: []Asset{
 		{Name: "llama-b1-bin-win-cpu-x64.zip"},

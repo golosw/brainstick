@@ -29,6 +29,10 @@ type modeloCatalogo struct {
 	// Contexto automático por nivel de recursos (alto, medio, bajo); vacío = 16384/8192/4096.
 	// Sirve para modelos cuya caché KV por token es pequeña (atención híbrida).
 	Contextos [3]int
+	// Si KVBytesToken > 0, el contexto automático se calcula con el presupuesto de memoria
+	// (VRAM + RAM libre − modelo − reserva) en vez de usar Contextos. CtxNativo es el tope del modelo.
+	KVBytesToken int
+	CtxNativo    int
 }
 
 const modeloPersonalizado = "personalizado"
@@ -59,7 +63,8 @@ var catalogoModelos = []modeloCatalogo{
 		// Híbrido (qwen35moe): solo 10 de 40 capas con atención completa, 2 cabezas KV de 256
 		// → ~20 KB/token en f16 (65536 tokens ≈ 1,3 GB). Además piensa en voz alta: respuestas
 		// de 2-3k tokens llenaban 16384 en 3-4 turnos (log real de la torre, 2026-11-30).
-		Contextos: [3]int{65536, 32768, 16384},
+		Contextos:    [3]int{65536, 32768, 16384},
+		KVBytesToken: 20480, CtxNativo: 262144,
 	},
 }
 

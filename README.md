@@ -58,6 +58,7 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 | `modelo` | *(empty: menu)* | Last model used: `ligero`, `normal`, `grande`, or `personalizado` to use `model_url`/`model_sha256`/`model_min_gb` as written (no menu). Switching downloads the new one; the old file stays in `data\models` (the console says so) |
 | `modo_gpu` | `auto` | `auto` (CUDA → Vulkan → CPU), `vulkan` (skip CUDA) or `cpu` |
 | `contexto_auto` | `true` | Size context from VRAM/RAM; set `false` and `contexto` to force a value |
+| `contexto_max_auto` | `0` (= 131072) | Cap for auto context on models with a measured KV cache (large model) |
 | `llama_tag` | `b12843` | Pinned llama.cpp release |
 | `model_url` / `model_sha256` | set by `modelo` | With `modelo=personalizado`, any GGUF; empty hash = the one computed on first download is recorded |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
