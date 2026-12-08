@@ -17,13 +17,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
 
+// assetExe: nombre del ejecutable en la release según el sistema (el workflow publica ambos).
+var assetExe = func() string {
+	if runtime.GOOS == "windows" {
+		return "BrainStick.exe"
+	}
+	return "BrainStick-linux-x64"
+}()
+
 const (
-	assetExe         = "BrainStick.exe"
 	assetSumas       = "SHA256SUMS.txt"
 	envRelanzado     = "BRAINSTICK_RELANZADO"
 	maxBytesExe      = 200 << 20

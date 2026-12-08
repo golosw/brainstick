@@ -285,6 +285,12 @@ func ofrecerColaboracion(entrada *bufio.Reader, cfg *Config, st *State, d datosI
 	logLinea("INFO", tr("Para compartirlo, sigue los pasos del final del archivo. Enlace: ", "To share it, follow the steps at the end of the file. Link: ")+urlCorta(urlPR))
 	abrirEnSistema(dataDir)
 	abrirEnSistema(urlPR)
+	if os.Getenv("BRAINSTICK_EN_TERMINAL") != "" {
+		// Ventana propia (Linux, doble clic): se cierra sola al salir, y el informe y el enlace
+		// se perderían antes de leerlos.
+		fmt.Print(tr("\nPulsa Enter para cerrar...", "\nPress Enter to close..."))
+		entrada.ReadString('\n')
+	}
 }
 
 // abrirEnSistema abre una carpeta o URL con el programa por defecto, sin
@@ -317,5 +323,11 @@ func execStart(nombre string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	return exec.Command(exe, args...).Start()
+	cmd := exec.Command(exe, args...)
+	separarProceso(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }

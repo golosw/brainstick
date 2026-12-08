@@ -28,6 +28,8 @@
 
 Next runs skip the download and go straight to the chat.
 
+**Linux:** download `BrainStick-linux-x64` from Releases, run `chmod +x BrainStick-linux-x64` and launch it from a terminal. The engine is downloaded automatically (`ubuntu-x64` CPU or `ubuntu-vulkan-x64`, `.tar.gz`); with `modo_gpu` `auto` it tries Vulkan first and falls back to CPU if the GPU is rejected. CUDA and the NVIDIA detection only exist on Windows. Auto-update on Linux looks for the `BrainStick-linux-x64` asset but has not been run against a real release.
+
 > Windows SmartScreen may warn about an unsigned exe: *More info → Run anyway*.
 
 ## Requirements
@@ -62,6 +64,8 @@ More machines: [`docs/equipos/`](docs/equipos/). From the second launch BrainSti
 | `llama_tag` | `b12843` | Pinned llama.cpp release |
 | `model_url` / `model_sha256` | set by `modelo` | With `modelo=personalizado`, any GGUF; empty hash = the one computed on first download is recorded |
 | `puerto_inicial` | `8080` | First port tried; the next free one is used |
+| `red` | `"preguntar"` | `"preguntar"` = ask at start (10 s countdown, no answer = local only). `"local"` = only 127.0.0.1. `"lan"` = listen on all interfaces, same single port (OpenAI + Anthropic + native APIs), API key required (the local web UI then asks for it) |
+| `api_key` | `""` | Key for `lan` mode; empty = generated and saved here on first start. Send as `Authorization: Bearer` or `x-api-key` |
 | `idioma` | `auto` | Console language: `auto` (Windows UI language), `es` or `en`; anything else falls back to Spanish |
 | `auto_update` | `preguntar` | At startup, check the latest BrainStick release: `preguntar` (ask), `auto` (update without asking) or `off` |
 | `update_api` | GitHub `releases/latest` of this repo | Where to look for new versions |

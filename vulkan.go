@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -71,8 +70,7 @@ func infoDeVulkan(ds []dispositivoGPU) gpuInfo {
 func candidatosMotor(cfg Config, st *State) ([]string, gpuInfo) {
 	nv := detectarNVIDIA()
 	modo := strings.ToLower(strings.TrimSpace(cfg.ModoGPU))
-	// Fuera de Windows no hay paquete que descargar: Vulkan solo si ya está instalado.
-	vulkanPosible := runtime.GOOS == "windows" || encontrarServer(motorDir("vulkan")) != ""
+	vulkanPosible := true // hay paquete Vulkan para Windows (win) y Linux (ubuntu)
 	switch modo {
 	case "cpu":
 		return []string{"cpu"}, nv
@@ -83,11 +81,11 @@ func candidatosMotor(cfg Config, st *State) ([]string, gpuInfo) {
 		nv.Razon = tr("modo_gpu desconocido; se usa CPU", "unknown modo_gpu; using CPU")
 		return []string{"cpu"}, nv
 	}
-	if nv.Disponible && nv.DriverMayor >= cfg.CUDAMinDriver {
+	if nv.Disponible && nv.DriverMayor >= minDriverCUDA(cfg) {
 		return []string{"cuda12", "cpu"}, nv
 	}
 	if nv.Disponible {
-		nv.Razon = fmt.Sprintf(tr("driver NVIDIA %s < %d", "NVIDIA driver %s < %d"), nv.Driver, cfg.CUDAMinDriver)
+		nv.Razon = fmt.Sprintf(tr("driver NVIDIA %s < %d", "NVIDIA driver %s < %d"), nv.Driver, minDriverCUDA(cfg))
 	}
 	if vulkanPosible {
 		return []string{"vulkan", "cpu"}, nv
@@ -134,4 +132,13 @@ func prepararMotor(cfg Config, st *State, v string, nv gpuInfo) (string, gpuInfo
 	g := infoDeVulkan(ds)
 	logLinea("INFO", fmt.Sprintf(tr("GPU Vulkan detectada: %s (%d MiB libres)", "Vulkan GPU detected: %s (%d MiB free)"), ds[0].Nombre, ds[0].LibreMiB))
 	return exe, g, nil
+}
+
+// minDriverCUDA: 551 (CUDA 12.4, Windows) es el valor de config; en Linux el paquete es
+// CUDA 12.8 y su driver mínimo es 570 (notas de CUDA 12.8). Si el usuario subió el umbral, se respeta.
+func minDriverCUDA(cfg Config) int {
+	if goosAsset != "windows" && cfg.CUDAMinDriver < 570 {
+		return 570
+	}
+	return cfg.CUDAMinDriver
 }

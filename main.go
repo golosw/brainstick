@@ -9,10 +9,13 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,9 +64,17 @@ type Config struct {
 	ContextoAuto    bool     `json:"contexto_auto"`
 	ContextoMaxAuto int      `json:"contexto_max_auto"` // tope del modo auto (0 = 131072)
 	Contexto        int      `json:"contexto"`
-	PuertoInicial   int      `json:"puerto_inicial"`
-	EsperaServidorS int      `json:"espera_servidor_s"`
-	Idioma          string   `json:"idioma"`
+	// Temperatura: muestreo por defecto del servidor (--temp). Por defecto 0.3; null = la del modelo.
+	Temperatura *float64 `json:"temperatura"`
+	// PromptBase: mensaje de sistema por defecto de la interfaz web (--webui-config). "" = ninguno.
+	PromptBase string `json:"prompt_base"`
+	// Red: "local" (por defecto, solo 127.0.0.1) | "lan" (escucha en todas las interfaces, mismo puerto, exige clave).
+	Red string `json:"red"`
+	// APIKey: clave de la API en modo lan (Bearer / x-api-key). Vacía en lan = se genera y se guarda aquí.
+	APIKey          string `json:"api_key"`
+	PuertoInicial   int    `json:"puerto_inicial"`
+	EsperaServidorS int    `json:"espera_servidor_s"`
+	Idioma          string `json:"idioma"`
 	// RecordarColaboracion: ofrecer el informe de equipo al cerrar (mejora 8).
 	RecordarColaboracion bool `json:"recordar_colaboracion"`
 	// AutoUpdate: preguntar (por defecto) / auto / off (mejora 6).
@@ -127,8 +138,14 @@ var (
 	cliente                                                                    *http.Client
 )
 
+const promptBaseDefecto = "Responde de forma breve, directa y útil. Antes de responder, identifica mi objetivo real y, si hay ambigüedad relevante, haz una sola pregunta concreta en vez de suponerlo."
+
 func configPorDefecto() Config {
+	tempDefecto := 0.3
 	return Config{
+		Temperatura:          &tempDefecto,
+		PromptBase:           promptBaseDefecto,
+		Red:                  "preguntar",
 		Notas:                notasConfig,
 		Schema:               5,
 		ElegirModelo:         "inicio",
@@ -247,7 +264,7 @@ func registrarFallo(msg string) {
 func fallo(msg string) {
 	logLinea("ERROR", msg)
 	registrarFallo(msg)
-	if runtime.GOOS == "windows" && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
+	if (runtime.GOOS == "windows" || os.Getenv("BRAINSTICK_EN_TERMINAL") != "") && os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
 		fmt.Print(tr("\nPulsa Enter para salir...", "\nPress Enter to exit..."))
 		entrada.ReadString('\n')
 	}
@@ -391,7 +408,7 @@ func obtenerReleases(cfg Config) ([]Release, error) {
 func elegirPorClaves(rel Release, requiere, excluye []string) (Asset, bool) {
 	for _, a := range rel.Assets {
 		nombre := strings.ToLower(a.Name)
-		if !strings.HasSuffix(nombre, ".zip") {
+		if !esPaquete(nombre) {
 			continue
 		}
 		valido := true
@@ -417,11 +434,50 @@ func elegirPorClaves(rel Release, requiere, excluye []string) (Asset, bool) {
 	return Asset{}, false
 }
 
+// esPaquete: los paquetes de llama.cpp son .zip en Windows y .tar.gz en Linux.
+// goosAsset: sistema para el que se eligen paquetes; variable para poder probar ambos en el selftest.
+var goosAsset = runtime.GOOS
+
+func esPaquete(nombre string) bool {
+	n := strings.ToLower(nombre)
+	return strings.HasSuffix(n, ".zip") || strings.HasSuffix(n, ".tar.gz")
+}
+
+// claveSO: fragmento del nombre de asset de llama.cpp según el sistema.
+func claveSO() string {
+	if goosAsset == "windows" {
+		return "win"
+	}
+	return "ubuntu"
+}
+
+func nombreServer() string {
+	if goosAsset == "windows" {
+		return "llama-server.exe"
+	}
+	return "llama-server"
+}
+
+// palabrasCPU: palabras del asset CPU. En Linux, las de Windows por defecto no valen
+// (el asset es llama-bXXXX-bin-ubuntu-x64.tar.gz, sin "cpu"); si el usuario las
+// personalizó, se respetan tal cual.
+func palabrasCPU(cfg Config) []string {
+	if goosAsset != "windows" && strings.Join(cfg.AssetKeywords, ",") == "win,x64,cpu" {
+		return []string{"ubuntu", "x64"}
+	}
+	return cfg.AssetKeywords
+}
+
 func elegirAssets(rel Release, cfg Config, variant string) []Asset {
 	if variant == "cuda12" {
+		// Windows: CUDA 12.4; Linux: CUDA 12.8 (los paquetes que publica llama.cpp). Binario + runtime.
+		cv := "cuda-12.4"
+		if goosAsset != "windows" {
+			cv = "cuda-12.8"
+		}
 		resultado := []Asset{}
-		bin, okBin := elegirPorClaves(rel, []string{"cuda-12.4", "win", "x64"}, []string{"cudart"})
-		rt, okRT := elegirPorClaves(rel, []string{"cudart", "cuda-12.4", "win", "x64"}, nil)
+		bin, okBin := elegirPorClaves(rel, []string{cv, claveSO(), "x64"}, []string{"cudart", "arm64"})
+		rt, okRT := elegirPorClaves(rel, []string{"cudart", cv, claveSO(), "x64"}, []string{"arm64"})
 		if okBin {
 			resultado = append(resultado, bin)
 		}
@@ -431,12 +487,12 @@ func elegirAssets(rel Release, cfg Config, variant string) []Asset {
 		return resultado
 	}
 	if variant == "vulkan" {
-		if a, ok := elegirPorClaves(rel, []string{"vulkan", "win", "x64"}, []string{"arm64"}); ok {
+		if a, ok := elegirPorClaves(rel, []string{"vulkan", claveSO(), "x64"}, []string{"arm64"}); ok {
 			return []Asset{a}
 		}
 		return nil
 	}
-	cpu, ok := elegirPorClaves(rel, cfg.AssetKeywords, []string{"cuda", "vulkan"})
+	cpu, ok := elegirPorClaves(rel, palabrasCPU(cfg), []string{"cuda", "vulkan", "rocm", "sycl", "openvino"})
 	if ok {
 		return []Asset{cpu}
 	}
@@ -621,6 +677,103 @@ func extraerZip(zipPath, destino string) error {
 	return nil
 }
 
+// extraerPaquete elige el extractor según la extensión del paquete.
+func extraerPaquete(ruta, destino string) error {
+	if strings.HasSuffix(strings.ToLower(ruta), ".tar.gz") {
+		return extraerTarGz(ruta, destino)
+	}
+	return extraerZip(ruta, destino)
+}
+
+// extraerTarGz extrae un .tar.gz de llama.cpp (ficheros, directorios y enlaces
+// simbólicos relativos que no salgan del destino). Si el disco no admite enlaces
+// (exFAT/FAT32), el enlace se sustituye por una copia del fichero al que apunta.
+func extraerTarGz(ruta, destino string) error {
+	f, err := os.Open(ruta)
+	if err != nil {
+		return fmt.Errorf(tr("no pude abrir el paquete del motor: %w", "could not open the engine package: %w"), err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf(tr("paquete del motor corrupto: %w", "corrupt engine package: %w"), err)
+	}
+	defer gz.Close()
+	type enlace struct{ ruta, objetivo string }
+	enlaces := []enlace{}
+	tr0 := tar.NewReader(gz)
+	for {
+		h, err := tr0.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf(tr("paquete del motor corrupto: %w", "corrupt engine package: %w"), err)
+		}
+		dest, err := rutaSegura(destino, h.Name)
+		if err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(h.Mode&0o777)|0o600)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(out, tr0)
+			out.Close()
+			if err != nil {
+				return fmt.Errorf(tr("paquete corrupto en %s: %w", "corrupt package at %s: %w"), h.Name, err)
+			}
+		case tar.TypeSymlink:
+			objetivo := filepath.Join(filepath.Dir(dest), filepath.FromSlash(h.Linkname))
+			if filepath.IsAbs(h.Linkname) || !strings.HasPrefix(objetivo, filepath.Clean(destino)+string(os.PathSeparator)) {
+				return fmt.Errorf(tr("enlace inseguro en el paquete: %s -> %s", "unsafe link in the package: %s -> %s"), h.Name, h.Linkname)
+			}
+			enlaces = append(enlaces, enlace{dest, objetivo})
+		}
+	}
+	// Enlaces simbólicos reales; si el sistema de archivos no los admite (exFAT/FAT32),
+	// se sustituyen por copias. Un enlace puede apuntar a otro enlace (libx.so -> libx.so.1
+	// -> libx.so.1.2): se resuelven en rondas hasta que no quede ninguno pendiente.
+	pendientes := enlaces
+	for len(pendientes) > 0 {
+		var sinResolver []enlace
+		var ultimoErr error
+		for _, e := range pendientes {
+			if err := os.MkdirAll(filepath.Dir(e.ruta), 0o755); err != nil {
+				return err
+			}
+			os.Remove(e.ruta)
+			rel, _ := filepath.Rel(filepath.Dir(e.ruta), e.objetivo)
+			if err := os.Symlink(rel, e.ruta); err == nil {
+				continue
+			}
+			datos, err := os.ReadFile(e.objetivo)
+			if err != nil {
+				sinResolver = append(sinResolver, e)
+				ultimoErr = fmt.Errorf(tr("no pude crear el enlace %s: %w", "could not create link %s: %w"), e.ruta, err)
+				continue
+			}
+			if err := os.WriteFile(e.ruta, datos, 0o755); err != nil {
+				return err
+			}
+		}
+		if len(sinResolver) == len(pendientes) {
+			return ultimoErr // ninguna ronda avanzó: el destino no existe
+		}
+		pendientes = sinResolver
+	}
+	return nil
+}
+
 func instalarEngine(cfg Config, st *State, variant string) (string, string, error) {
 	dir := motorDir(variant)
 	exe := encontrarServer(dir)
@@ -685,7 +838,7 @@ func instalarEngine(cfg Config, st *State, variant string) (string, string, erro
 		}
 	}
 	if len(assets) != necesarios {
-		return "", variant, fmt.Errorf(tr("no encontré el paquete completo de llama.cpp para %s en Windows x64", "could not find the complete llama.cpp package for %s on Windows x64"), variant)
+		return "", variant, fmt.Errorf(tr("no encontré el paquete completo de llama.cpp para %s en %s x64", "could not find the complete llama.cpp package for %s on %s x64"), variant, runtime.GOOS)
 	}
 	nombres := []string{}
 	for _, a := range assets {
@@ -702,7 +855,7 @@ func instalarEngine(cfg Config, st *State, variant string) (string, string, erro
 		if err := descargar(asset.BrowserDownloadURL, zipPath, "Motor", ""); err != nil {
 			return "", variant, err
 		}
-		if err := extraerZip(zipPath, stage); err != nil {
+		if err := extraerPaquete(zipPath, stage); err != nil {
 			return "", variant, err
 		}
 		os.Remove(zipPath)
@@ -859,15 +1012,103 @@ func comprobarEntorno(cfg Config, modelo string) error {
 	return nil
 }
 
-func puertoLibre(inicial int) (int, error) {
+func puertoLibre(host string, inicial int) (int, error) {
 	for p := inicial; p < inicial+50; p++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, p))
 		if err == nil {
 			ln.Close()
 			return p, nil
 		}
 	}
 	return 0, fmt.Errorf(tr("no encuentro un puerto libre entre %d y %d", "no free port found between %d and %d"), inicial, inicial+49)
+}
+
+func generarClaveAPI() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "bs-" + hex.EncodeToString(b), nil
+}
+
+// ipsLAN: direcciones IPv4 privadas de las interfaces activas (para decir a qué URL conectarse).
+func ipsLAN() []string {
+	var ips []string
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsPrivate() {
+			ips = append(ips, n.IP.String())
+		}
+	}
+	return ips
+}
+
+// lecturaEnCurso: lectura de stdin que quedó pendiente tras una pregunta con cuenta atrás; la
+// reutiliza esperarEnterOSenal para que ese Enter no se pierda en una lectura abandonada.
+var lecturaEnCurso chan string
+
+// redSesion: red elegida para esta sesión (local | lan); vacía hasta decidirla.
+var redSesion string
+
+// preguntarRed pregunta si se comparte la API en la red local, con cuenta atrás. Sin terminal,
+// sin respuesta o con cualquier cosa distinta de s/y: "local". Solo vale para esta sesión.
+func preguntarRed(espera time.Duration) string {
+	if os.Getenv("BRAINSTICK_NO_PAUSE") != "" || !esTerminal(os.Stdin) {
+		return "local"
+	}
+	if lecturaEnCurso == nil {
+		ch := make(chan string, 1)
+		lecturaEnCurso = ch
+		go func() {
+			l, _ := entrada.ReadString('\n')
+			ch <- l
+		}()
+	}
+	fmt.Println(tr("\n¿Compartir la IA (API) con otros equipos de la red local? Se protege con una clave.",
+		"\nShare the AI (API) with other computers on the local network? It is protected by a key."))
+	limite := time.Now().Add(espera)
+	tic := time.NewTicker(time.Second)
+	defer tic.Stop()
+	for {
+		resto := int(time.Until(limite).Round(time.Second) / time.Second)
+		if resto < 0 {
+			resto = 0
+		}
+		fmt.Printf("\r  "+tr("[s] sí, compartir · [Enter/n] solo este equipo — solo local en %2d s ", "[y] yes, share · [Enter/n] this computer only — local-only in %2d s ")+"  ", resto)
+		select {
+		case l := <-lecturaEnCurso:
+			lecturaEnCurso = nil
+			fmt.Println()
+			r := strings.ToLower(strings.TrimSpace(l))
+			if r == "s" || r == "si" || r == "sí" || r == "y" || r == "yes" {
+				return "lan"
+			}
+			return "local"
+		case <-tic.C:
+			if !time.Now().Before(limite) {
+				fmt.Println()
+				return "local"
+			}
+		}
+	}
+}
+
+// mostrarAccesoLAN imprime por consola (nunca al log) cómo conectar desde otros equipos.
+func mostrarAccesoLAN(puerto int, clave string) {
+	ips := ipsLAN()
+	if len(ips) == 0 {
+		ips = []string{"<ip-de-este-equipo>"}
+	}
+	fmt.Println(tr("\nAPI accesible desde la red local (un solo puerto, todos los protocolos):", "\nAPI reachable from the local network (one port, all protocols):"))
+	for _, ip := range ips {
+		fmt.Printf("  OpenAI:    http://%s:%d/v1   (Authorization: Bearer <clave>)\n", ip, puerto)
+		fmt.Printf("  Anthropic: http://%s:%d      (ANTHROPIC_BASE_URL; x-api-key / ANTHROPIC_AUTH_TOKEN = <clave>)\n", ip, puerto)
+	}
+	fmt.Println(tr("  Clave: ", "  Key: ") + clave)
+	fmt.Println(tr("  (en config.json, campo api_key; si el cortafuegos del equipo bloquea el puerto, ábrelo tú)", "  (in config.json, api_key field; if this machine's firewall blocks the port, open it yourself)"))
 }
 
 func colaLog(path string, n int) string {
@@ -992,10 +1233,10 @@ func promoverStage(variant, dir string) (string, error) {
 	stage := stageDir(variant)
 	exeStage := encontrarServer(stage)
 	if exeStage == "" {
-		return "", errors.New("el paquete no contiene llama-server.exe")
+		return "", errors.New("el paquete no contiene " + nombreServer())
 	}
 	if info, err := os.Stat(exeStage); err != nil || info.Size() == 0 {
-		return "", errors.New("llama-server.exe está vacío o no es legible")
+		return "", errors.New(nombreServer() + " está vacío o no es legible")
 	}
 	relDentro, err := filepath.Rel(stage, exeStage)
 	if err != nil {
@@ -1094,9 +1335,6 @@ func contextoEfectivo(cfg Config, gpu gpuInfo) (int, string) {
 }
 
 func detectarNVIDIA() gpuInfo {
-	if runtime.GOOS != "windows" {
-		return gpuInfo{Razon: tr("no comprobado (equipo no Windows)", "not checked (not a Windows machine)")}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader").Output()
@@ -1137,7 +1375,7 @@ func hayAssetCUDA(releases []Release) bool {
 	for _, rel := range releases {
 		for _, a := range rel.Assets {
 			n := strings.ToLower(a.Name)
-			if strings.HasSuffix(n, ".zip") && strings.Contains(n, "cuda") && strings.Contains(n, "win") && strings.Contains(n, "x64") {
+			if esPaquete(n) && strings.Contains(n, "cuda") && strings.Contains(n, claveSO()) && strings.Contains(n, "x64") {
 				return true
 			}
 		}
@@ -1223,7 +1461,7 @@ func diag(cfg Config, st *State) int {
 		zips := 0
 		muestra := []string{}
 		for _, a := range elegida.Assets {
-			if strings.HasSuffix(a.Name, ".zip") {
+			if esPaquete(a.Name) {
 				zips++
 				if len(muestra) < 5 {
 					muestra = append(muestra, a.Name)
@@ -1262,6 +1500,8 @@ func cortar(s string, n int) string {
 }
 
 func selftest() int {
+	goosAsset = "windows"
+	defer func() { goosAsset = runtime.GOOS }()
 	logLinea("INFO", "=== selftest: inicio ===")
 	temporal := filepath.Join(downloadsDir, "selftest")
 	os.RemoveAll(temporal)
@@ -1288,7 +1528,7 @@ func selftest() int {
 	marcar("migración de config a contexto auto", errMig == nil && cfgMig.Schema == 5 && cfgMig.ElegirModelo == "inicio" && cfgMig.Modelo == "" && cfgMig.ContextoAuto && cfgMig.Contexto == 8192)
 	configPath = configAnt
 
-	p, err := puertoLibre(18080)
+	p, err := puertoLibre("127.0.0.1", 18080)
 	marcar("puerto libre", err == nil && p >= 18080 && p < 18130)
 
 	dato := []byte(strings.Repeat("nemotron", 100))
@@ -1369,6 +1609,51 @@ func selftest() int {
 		}
 	}
 	marcar("selección de assets CUDA (bin + cudart)", len(cudaAssets) == 2 && tieneBin && tieneCudart)
+
+	// Linux: asset ubuntu-x64 (CPU) y ubuntu-vulkan-x64; el CUDA de Linux no se elige.
+	goosAsset = "linux"
+	relLinux := Release{Assets: []Asset{
+		{Name: "llama-b1-bin-ubuntu-vulkan-x64.tar.gz"},
+		{Name: "llama-b1-bin-ubuntu-rocm-7.2-x64.tar.gz"},
+		{Name: "llama-b1-bin-ubuntu-arm64.tar.gz"},
+		{Name: "llama-b1-bin-ubuntu-x64.tar.gz"},
+		{Name: "llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz"},
+		{Name: "cudart-llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz"},
+		{Name: "llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz"},
+		{Name: "llama-b1-bin-win-cpu-x64.zip"},
+	}}
+	aLC, _ := elegirAsset(relLinux, cfg, "cpu")
+	aLV, _ := elegirAsset(relLinux, cfg, "vulkan")
+	cudaLinux := elegirAssets(relLinux, cfg, "cuda12")
+	marcar("Linux: asset CPU ubuntu-x64, Vulkan ubuntu-vulkan-x64, CUDA 12.8 (bin+cudart)", aLC.Name == "llama-b1-bin-ubuntu-x64.tar.gz" && aLV.Name == "llama-b1-bin-ubuntu-vulkan-x64.tar.gz" && len(cudaLinux) == 2 && strings.Contains(cudaLinux[0].Name, "cuda-12.8") && !strings.Contains(cudaLinux[0].Name, "cudart") && strings.Contains(cudaLinux[1].Name, "cudart"))
+	var tgz bytes.Buffer
+	gzw := gzip.NewWriter(&tgz)
+	tw := tar.NewWriter(gzw)
+	cuerpo := []byte("servidor-falso")
+	tw.WriteHeader(&tar.Header{Name: "llama-b1/", Typeflag: tar.TypeDir, Mode: 0o755})
+	tw.WriteHeader(&tar.Header{Name: "llama-b1/llama-server", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(cuerpo))})
+	tw.Write(cuerpo)
+	tw.WriteHeader(&tar.Header{Name: "llama-b1/libx.so", Typeflag: tar.TypeSymlink, Linkname: "llama-server"})
+	tw.Close()
+	gzw.Close()
+	dirTar, _ := os.MkdirTemp("", "bs-tar")
+	defer os.RemoveAll(dirTar)
+	rutaTar := filepath.Join(dirTar, "p.tar.gz")
+	os.WriteFile(rutaTar, tgz.Bytes(), 0o644)
+	errTar := extraerPaquete(rutaTar, filepath.Join(dirTar, "out"))
+	exeTar := encontrarServer(filepath.Join(dirTar, "out"))
+	infoTar, _ := os.Stat(exeTar)
+	enlTar, _ := os.ReadFile(filepath.Join(dirTar, "out", "llama-b1", "libx.so"))
+	marcar("Linux: extrae .tar.gz (llama-server ejecutable y enlace simbólico)", errTar == nil && exeTar != "" && infoTar.Mode()&0o100 != 0 && string(enlTar) == string(cuerpo))
+	var tgzMalo bytes.Buffer
+	gzw2 := gzip.NewWriter(&tgzMalo)
+	tw2 := tar.NewWriter(gzw2)
+	tw2.WriteHeader(&tar.Header{Name: "a/enlace", Typeflag: tar.TypeSymlink, Linkname: "../../fuera"})
+	tw2.Close()
+	gzw2.Close()
+	os.WriteFile(rutaTar, tgzMalo.Bytes(), 0o644)
+	marcar("Linux: rechaza enlaces que salen del destino", extraerPaquete(rutaTar, filepath.Join(dirTar, "out2")) != nil)
+	goosAsset = "windows"
 
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
@@ -1543,8 +1828,8 @@ func selftest() int {
 
 	// Autoactualización (mejora 6).
 	marcar("versiones: comparación semver", esMasNueva("v0.2.0", "v0.1.9") && esMasNueva("v1.0.0", "v0.9.9") && esMasNueva("v0.10.0", "v0.9.0") && !esMasNueva("v0.1.0", "v0.1.0") && !esMasNueva("v0.1.0", "v0.2.0") && !esMasNueva("v0.2.0", "dev") && !esMasNueva("basura", "v0.1.0"))
-	hSum, okSum := hashDeSumas("aaa  otro.txt\n"+hashModeloConfirmado+"  BrainStick.exe\n", assetExe)
-	_, okFalta := hashDeSumas("abc  BrainStick.exe\n", assetExe)
+	hSum, okSum := hashDeSumas("aaa  otro.txt\n"+hashModeloConfirmado+"  "+assetExe+"\n", assetExe)
+	_, okFalta := hashDeSumas("abc  "+assetExe+"x\n", assetExe)
 	marcar("SHA256SUMS: hash del exe", okSum && hSum == hashModeloConfirmado && !okFalta)
 	marcar("ruta .old", rutaOld(`C:\USB\BrainStick.exe`) == `C:\USB\BrainStick.old.exe` && rutaOld("/x/brainstick") == "/x/brainstick.old")
 	cfgUp := configPorDefecto()
@@ -1694,6 +1979,7 @@ func ejecutar() int {
 		tokensContexto int
 		razonContexto  string
 		puerto         int
+		lan            bool
 		inicioArranque time.Time
 		errArranque    error
 	)
@@ -1717,7 +2003,31 @@ func ejecutar() int {
 			}
 			modeloListo = true
 		}
-		if puerto, err = puertoLibre(cfg.PuertoInicial); err != nil {
+		if cfg.Red != "" && cfg.Red != "local" && cfg.Red != "lan" && cfg.Red != "preguntar" {
+			fallo(fmt.Sprintf(tr("red inválida en config: %q (usa \"local\", \"lan\" o \"preguntar\")", "invalid red in config: %q (use \"local\", \"lan\" or \"preguntar\")"), cfg.Red))
+		}
+		if redSesion == "" {
+			// Se decide una sola vez: este bloque se repite al volver a CPU tras un fallo de Vulkan.
+			redSesion = cfg.Red
+			if redSesion == "preguntar" {
+				redSesion = preguntarRed(10 * time.Second)
+			}
+		}
+		lan = redSesion == "lan"
+		hostServidor := "127.0.0.1"
+		if lan {
+			hostServidor = "0.0.0.0"
+			if cfg.APIKey == "" {
+				if cfg.APIKey, err = generarClaveAPI(); err != nil {
+					fallo(err.Error())
+				}
+				if err = escribirJSON(configPath, cfg); err != nil {
+					fallo(err.Error())
+				}
+				logLinea("INFO", tr("Clave de API generada y guardada en config.json", "API key generated and saved in config.json"))
+			}
+		}
+		if puerto, err = puertoLibre(hostServidor, cfg.PuertoInicial); err != nil {
 			fallo(err.Error())
 		}
 		if _, err := os.Stat(engine); err != nil {
@@ -1729,20 +2039,43 @@ func ejecutar() int {
 		}
 		tokensContexto, razonContexto = contextoEfectivo(cfg, gpuContexto)
 		logLinea("INFO", fmt.Sprintf(tr("Contexto: auto=%t tokens=%d (%s); un solo slot", "Context: auto=%t tokens=%d (%s); single slot"), cfg.ContextoAuto, tokensContexto, razonContexto))
-		logLinea("INFO", fmt.Sprintf(tr("Arrancando servidor en 127.0.0.1:%d", "Starting server on 127.0.0.1:%d"), puerto))
+		logLinea("INFO", fmt.Sprintf(tr("Arrancando servidor en %s:%d", "Starting server on %s:%d"), hostServidor, puerto))
 		if logf, err = abrirServerLog(logsDir); err != nil {
 			fallo(err.Error())
 		}
 		analizador = nuevoAnalizador(logf, maxServerLogBytes, tokensContexto, razonContexto, variant, logLinea)
 		inicioArranque = time.Now()
-		cmd = exec.Command(engine,
+		args := []string{
 			"-m", modelo,
-			"--host", "127.0.0.1",
+			"--host", hostServidor,
 			"--port", fmt.Sprint(puerto),
 			"-c", fmt.Sprint(tokensContexto),
 			"--parallel", "1",
 			"--cors-origins", "localhost",
-		)
+		}
+		if cfg.Temperatura != nil {
+			if t := *cfg.Temperatura; t < 0 || t > 5 {
+				fallo(fmt.Sprintf(tr("temperatura fuera de rango (0-5): %v", "temperature out of range (0-5): %v"), t))
+			}
+			args = append(args, "--temp", strconv.FormatFloat(*cfg.Temperatura, 'f', -1, 64))
+			logLinea("INFO", fmt.Sprintf(tr("Temperatura fijada en config: %v", "Temperature set in config: %v"), *cfg.Temperatura))
+		}
+		ui := map[string]any{}
+		if cfg.PromptBase != "" {
+			ui["systemMessage"] = cfg.PromptBase
+		}
+		if len(ui) > 0 {
+			uiJSON, err := json.Marshal(ui)
+			if err != nil {
+				fallo(err.Error())
+			}
+			args = append(args, "--webui-config", string(uiJSON))
+		}
+		cmd = exec.Command(engine, args...)
+		if lan {
+			// Por entorno y no por --api-key: la clave no queda visible en la lista de procesos.
+			cmd.Env = append(os.Environ(), "LLAMA_API_KEY="+cfg.APIKey)
+		}
 		cmd.Stdout = analizador
 		cmd.Stderr = analizador
 		ocultarVentana(cmd)
@@ -1793,12 +2126,16 @@ func ejecutar() int {
 			ctxFondo, cancelarFondo = context.WithCancel(context.Background())
 			resultadoFondo = descargarEnFondo(ctxFondo, modeloFondo)
 		}
+		if lan {
+			mostrarAccesoLAN(puerto, cfg.APIKey)
+		}
 		abrirNavegador(url)
 		fmt.Println(tr("\nDeja esta ventana abierta mientras usas la IA.", "\nKeep this window open while you use the AI."))
 		fmt.Println(tr("Pulsa Enter para detener el servidor y poder quitar la USB.", "Press Enter to stop the server so you can remove the USB drive."))
-		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" {
+		if os.Getenv("BRAINSTICK_NO_PAUSE") == "" && esTerminal(os.Stdin) {
 			cierreForzado = esperarEnterOSenal(entrada, senales)
 		} else {
+			// Sin terminal (sin Enter posible): se sirve hasta recibir una señal de cierre.
 			select {
 			case <-terminado:
 			case <-senales:
@@ -1852,10 +2189,17 @@ func ejecutar() int {
 // si el cierre fue forzado (señal, o la entrada se cerró sin Enter).
 func esperarEnterOSenal(entrada *bufio.Reader, senales <-chan os.Signal) bool {
 	linea := make(chan error, 1)
-	go func() {
-		_, err := entrada.ReadString('\n')
-		linea <- err
-	}()
+	if lecturaEnCurso != nil {
+		// Una pregunta anterior dejó una lectura pendiente: se espera esa, no otra que compita.
+		pendiente := lecturaEnCurso
+		lecturaEnCurso = nil
+		go func() { <-pendiente; linea <- nil }()
+	} else {
+		go func() {
+			_, err := entrada.ReadString('\n')
+			linea <- err
+		}()
+	}
 	select {
 	case err := <-linea:
 		return err != nil
@@ -1871,6 +2215,9 @@ func main() {
 	}
 	if len(os.Args) > 2 && os.Args[1] == "validar-informes" {
 		os.Exit(validarInformes(os.Args[2]))
+	}
+	if len(os.Args) == 1 && os.Getenv("BRAINSTICK_EN_TERMINAL") == "" && os.Getenv("BRAINSTICK_NO_PAUSE") == "" && !esTerminal(os.Stdin) && relanzarEnTerminal() {
+		return
 	}
 	if err := inicializar(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

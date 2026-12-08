@@ -79,3 +79,9 @@ Al aprobar una, pasa a `ESTADO.md`; si cambia la arquitectura, anótala en `DECI
 - Problema real (log de Gonzalo): ninguna sesión registraba el resumen → se cierra con la X; sin resumen, sin oferta de informe y sin huella del modelo bajado en segundo plano. Además el aviso de exFAT salía siempre en Windows.
 - Hecho en local: `signal.Notify` (Ctrl+C y CTRL_CLOSE_EVENT→SIGTERM) → mismo cierre que Enter, sin preguntas, resumen primero; aviso de exFAT solo si la USB es FAT/FAT32.
 - Falta: probar la X en Windows real (Windows da ~5 s).
+
+### 12. [ ] Linux: motor CUDA/Vulkan y detección NVIDIA (2026-12-08)
+- Hoy `detectarNVIDIA` solo corre en Windows (`main.go`, `runtime.GOOS != "windows"`) y el instalador de motor busca assets `win` (`AssetKeywords`, `DECISIONES.md`). La release incluye también `BrainStick-linux-x64`, pero en Linux no hay GPU automática.
+- Qué falta: elegir assets `linux-*` de llama.cpp (CPU, Vulkan, CUDA), revisar el umbral de driver (el 551 es de Windows; en Linux es otro), y comprobar qué hace hoy el instalador de motor con los assets `win` en Linux y el auto-update (nombre de asset `BrainStick-linux-x64`).
+- **Hecho 2026-12-08 (local, sin publicar):** Linux con CPU y Vulkan en el instalador (`ubuntu-x64` / `ubuntu-vulkan-x64`, `.tar.gz`, `llama-server` sin `.exe`, `candidatosMotor` ya no limita Vulkan a Windows, actualizador busca `BrainStick-linux-x64`). **Hecho 2026-12-08 (local, sin publicar):** CUDA 12.8 y detección NVIDIA en Linux; probado en la torre (RTX 3060) con el grande: 45,9 tk/s, contexto 131072. Ver `ESTADO.md`. Pendiente: otra distro/driver, Vulkan en NVIDIA.
+- Pruebas: Vulkan se puede probar en esta máquina (Intel HD Graphics 4400 por Mesa, según `lspci` y `vulkaninfo`; `nvidia-smi` está instalado pero `lspci` no muestra ninguna GPU NVIDIA). CUDA en Linux no se puede probar aquí: falta una máquina Linux con NVIDIA; sin ella no se da por hecho.
